@@ -457,42 +457,6 @@ def p_darts(all_ms, day, ms, now):
         T(xx, yy, *shrink(f"{p} {sc[0]}:{sc[1]} {q}" if sc else f"{p} – {q}", 15, "Medium", 180))
 
 
-def p_premier(pl, x, w):
-    n, city, ms = pl
-    T(x, 160, "Premier League", F(28, "Bold"))
-    T(x, 180, f"šipky dnes, {'finále' if n == len(data.PREMIER_LEAGUE) else f'{n}. večer'}, {city}", F(17, "Medium"))
-    d.line([x, 187, x + w, 187], fill=0)
-    if not ms:
-        return empty(x, 208, "Zápasy zatím nejsou", "k dispozici.")
-    darts_rows([dict(m, label={1: "ČF", 2: "SF", 3: "F"}[m["round"]]) for m in ms], x, w)
-
-
-def darts_rows(ms, x, w):
-    names = [surname(p) for p in {p for m in ms for p in (m["p1"], m["p2"]) if p}]
-    step = min(21, (102 if len(ms) < 7 else 104) / max(1, len(ms)))
-    size = 18 if step >= 17 else 15
-    last = None
-    for i, m in enumerate(ms):
-        y, t = round((205 if step >= 17 else 201) + i * step), m["label"]
-        if t != last:
-            T(x + 43, y, t, F(size, "Bold"), a="rs")
-        last = t
-        nx, room = x + 52, w - 52
-        if not m["p1"] and not m["p2"]:
-            T(nx, y, "soupeři zatím neznámí", F(size, "Medium"))
-            continue
-        # při shodě příjmení (Ross Smith / Michael Smith) i iniciála
-        a, b = ((n[0] + ". " if names.count(surname(n)) > 1 else "") + surname(n) if n else "?" for n in (m["p1"], m["p2"]))
-        sc, wo = m["score"], m.get("wo")
-        mid = " kont. " if wo else f" {sc[0]}:{sc[1]} " if sc else " – "
-        wa, wb = ("Bold" if wo == 1 or sc and sc[0] > sc[1] else "Medium"), ("Bold" if wo == 2 or sc and sc[1] > sc[0] else "Medium")
-        z = size
-        while z > 13 and sum(d.textlength(q, font=F(z, f)) for q, f in ((a, wa), (mid, "Bold"), (b, wb))) > room:
-            z -= 1
-        for q, f in ((a, wa), (mid, "Bold"), (b, wb)):
-            nx += T(nx, y, q, F(z, f))
-
-
 def p_f1(cal, off, st, now):
     nxt = [r for r in cal or [] if ts(r["gp"]) + dt.timedelta(hours=2) > now]
     if nxt:
@@ -509,19 +473,16 @@ def p_f1(cal, off, st, now):
     table(14, 200, "Jezdci F1", f"konec {st['year']}" if done else f"po {st['round']}. závodě", st["drivers"])
 
 
-def p_moto(cal, st, pl, now):
-    """Vpravo od F1: v hrací den Premier League šipky, jinak víkend MotoGP. Pod tím první tři jezdci MotoGP."""
+def p_moto(cal, st, now):
+    """Vpravo od F1: víkend MotoGP. Pod tím první tři jezdci MotoGP."""
     day = dt.date.fromisoformat
-    if pl:
-        p_premier(pl, 236, 220)
+    nxt = [r for r in cal or [] if (ts(r["sessions"]["RAC"]) + dt.timedelta(hours=1) > now if "RAC" in r["sessions"]
+                                    else day(r["to"]) >= now.date())]
+    if nxt:
+        weekend(236, 220, "motogp", nxt[0]["name"], nxt[0], MOTO, now, day(nxt[0]["from"]), day(nxt[0]["to"]))
     else:
-        nxt = [r for r in cal or [] if (ts(r["sessions"]["RAC"]) + dt.timedelta(hours=1) > now if "RAC" in r["sessions"]
-                                        else day(r["to"]) >= now.date())]
-        if nxt:
-            weekend(236, 220, "motogp", nxt[0]["name"], nxt[0], MOTO, now, day(nxt[0]["from"]), day(nxt[0]["to"]))
-        else:
-            T(236, 160, "MotoGP", F(28, "Bold"))
-            empty(236, 208, "Program teď není k dispozici.")
+        T(236, 160, "MotoGP", F(28, "Bold"))
+        empty(236, 208, "Program teď není k dispozici.")
     if not st:
         return empty(236, 320, "Pořadí MotoGP není k dispozici.")
     past = [r for r in cal or [] if r["year"] == st["year"] and day(r["to"]) < now.date()]
@@ -873,13 +834,12 @@ def main():
         except Exception as e:
             print(f"[live_ms] {type(e).__name__}", file=sys.stderr)
         hockey = (p_ms_hokej, (cz, now))
-    pl = data.premier(now.date())
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
     for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now)), (p_news, (ns, now)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
-                    ((p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, pl, now)), hockey))):
+                    ((p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, now)), hockey))):
         try:
             fn(*a)
         except Exception as e:       # jeden rozbitý panel nesmí shodit celý displej

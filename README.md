@@ -29,7 +29,6 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
   - Šipky: žebříček PDC, při zápase stav na sety a legy.
   - Reprezentace: žebříček IIHF, výsledky na turnaji, při zápase skóre a zbývající čas.
   - Na novou sezonu přepiš v `data.py` blok `ELH`. Když živá data vypadnou, použije se odhad podle tabulky.
-- Premier League v šipkách se ukáže jen v hrací den. Termíny 2027 jsou v `data.py` v seznamu `PREMIER_LEAGUE`, na další rok je přepiš.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
 - Zprávy jsou titulky z webu F1sport.cz. Čerstvé přestupy, smlouvy a změny v týmech mají přednost a jsou tučně. Štítek NOVÉ znamená méně než 4 hodiny.
@@ -45,4 +44,4 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 
 Na Windows přidej `pip install tzdata`. Obrázek bude v `out/obrazovka.png`.
 
-Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, darts-championship.com, F1sport.cz, Wikipedie (CC BY-SA 4.0), Al Kamel Systems (Daytona). Písmo Barlow (OFL).
+Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, darts-championship.com, F1sport.cz, Al Kamel Systems (Daytona). Písmo Barlow (OFL).
