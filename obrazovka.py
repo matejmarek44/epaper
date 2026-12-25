@@ -321,23 +321,29 @@ MOTO = {"FP1": "Trénink 1", "FP2": "Trénink 2", "FP3": "Trénink 3", "PR": "Tr
         "Q1": "Kvalifikace", "SPR": "Sprint", "RAC": "Závod"}
 
 
-def weekend(x, w, name, r, names, now, a, b):
+def weekend(x, w, mark, name, r, names, now, a, b):
     """Víkend F1 nebo MotoGP: oficiální název, termín a časy všech jízd."""
     ses = sorted((ts(t), names[k]) for k, t in r["sessions"].items() if k in names)
-    for size in range(24, 13, -1):            # jeden řádek velkým písmem, jinak dva menším
-        lines = wrap(name, F(size, "Bold"), w)
-        if len(lines) == 1 or len(lines) == 2 and size <= 18:
-            break
-    lines = lines[:2]
-    for i, line in enumerate(lines):
-        T(x, (158 if len(lines) == 1 else 150) + i * 18, line, F(size, "Bold"))
-    y0 = 180 if len(lines) == 1 else 186
-    span = f"{a.day}.–{b.day}. {b.month}." if a.month == b.month else f"{a.day}. {a.month}.–{b.day}. {b.month}."
     n = (a - now.date()).days
-    T(x, y0, f"{r['round']}. závod, {span}" + (f", {dny(n)}" if n > 0 else ""), F(16, "Medium"))
+    span = f"{a.day}.–{b.day}. {b.month}." if a.month == b.month else f"{a.day}. {a.month}.–{b.day}. {b.month}."
+    top = 150
+    if logo(mark, x, 145, 120, 17, "lm"):     # logo a vpravo odpočet, název až pod nimi
+        T(x + w, 151, dny(n) if n > 0 else "tento víkend", F(17, "Bold"), a="rs")
+        top, n = 171, 0
+    for size in range(24 if top == 150 else 18, 13, -1):     # jeden řádek velkým písmem, jinak dva menším
+        lines = wrap(name, F(size, "Bold"), w)
+        if len(lines) == 1 or len(lines) == 2 and size <= (18 if top == 150 else 16):
+            break
+    lines, lead = lines[:2], 18 if top == 150 else 16
+    for i, line in enumerate(lines):
+        T(x, top + (8 if len(lines) == 1 and top == 150 else 0) + i * lead, line, F(size, "Bold"))
+    y0 = (180 if len(lines) == 1 else 186) if top == 150 else 187 + lead * (len(lines) - 1)
+    T(x, y0, f"{r['round']}. závod, {span}" + (f", {dny(n)}" if n > 0 else ""), F(16 if top == 150 else 15, "Medium"))
     d.line([x, y0 + 6, x + w, y0 + 6], fill=0)
     if not ses:
         return empty(x, y0 + 28, "Časy zatím nejsou vypsané.")
+    while (292 - y0 - 8) / len(ses) < 13 and any(k.startswith("Trénink") for _, k in ses):
+        ses.remove(next(s for s in ses if s[1].startswith("Trénink")))      # málo místa: vynechá se první trénink
     step = min(21, (292 - y0 - 8) / len(ses))
     size = 18 if step >= 18 else 16 if step >= 16 else 14
     nxt = next((i for i, (t, _) in enumerate(ses) if t > now), None)
@@ -388,13 +394,62 @@ def surname(n):
     return " ".join(p[i:])
 
 
-def p_darts(day, ms, now, x, w):
-    T(x, 160, "MS v šipkách", F(28, "Bold"))
+def p_darts(all_ms, day, ms, now):
+    """Levá půlka během MS: program dne s celými jmény, pod ním další program nebo poslední výsledky."""
+    x, w = 14, 372
+    T(x, 162, "MS v šipkách", F(30, "Bold"))
     when = "včera" if day < now.date() else rel(day, now.date())
-    rounds = list(dict.fromkeys(KOLA.get(m["round"], m["round"]) for m in ms))
-    T(x, 180, fit(f"{when}, {' a '.join(rounds)}", F(17, "Medium"), w), F(17, "Medium"))
-    d.line([x, 187, x + w, 187], fill=0)
-    darts_rows([dict(m, label=hm(ts(m["t"]))) for m in ms], x, w)
+    rounds = " a ".join(dict.fromkeys(KOLA.get(m["round"], m["round"]) for m in ms))
+    T(x + w, 152, f"{when}, {rounds}", F(18, "Bold"), a="rs")
+    done = any(m["score"] for m in ms)
+    sets = {m.get("sets") for m in ms} - {None}
+    T(x + w, 170, "po stranách průměr na 3 šipky" if any(m.get("avg") for m in ms) else
+      f"hraje se na {sets.pop()} vítězné sety" if len(sets) == 1 and max(sets) < 5 else "", F(14, "Medium"), a="rs")
+    d.line([x, 176, x + w, 176], fill=0)
+    step = min(24, 146 / max(1, len(ms)))
+    size = 18 if step >= 20 else 16
+    cx, last = x + 48 + (w - 48) // 2, None
+    for i, m in enumerate(ms):
+        y, t = round(195 + i * step), ts(m["t"])
+        if t != last:
+            T(x + 42, y, hm(t), F(size, "Bold"), a="rs")
+        last = t
+        if not m["p1"] and not m["p2"]:
+            T(cx, y, "soupeři zatím neznámí", F(size, "Medium"), a="ms")
+            continue
+        sc, av = m["score"], m.get("avg")
+        T(cx, y, f"{sc[0]}:{sc[1]}" if sc else "–", F(size + 1, "Bold"), a="ms")
+        for k, name, c, sgn in ((0, m["p1"], m.get("c1"), -1), (1, m["p2"], m.get("c2"), 1)):
+            side = f"{av[k]:.1f}".replace(".", ",") if av else c or ""
+            edge = x + 52 if sgn < 0 else x + w
+            T(edge, y, side, F(13, "Medium"), a="ls" if sgn < 0 else "rs")
+            room = (w - 52) // 2 - 20 - (d.textlength(side, font=F(13, "Medium")) + 5 if side else 0)
+            win = bool(sc) and sc[k] > sc[1 - k]
+            full, f = name or "?", F(size, "Bold" if win else "SemiBold")
+            if d.textlength(full, font=f) > room and name:
+                full = f"{name[0]}. {surname(name)}"
+            t2, f = shrink(full, size, "Bold" if win else "SemiBold", room)
+            T(cx + sgn * 18, y, t2, f, a="rs" if sgn < 0 else "ls")
+    # spodní část: když už se dnes hraje, další program, jinak poslední výsledky
+    days = {}
+    for m in all_ms:
+        days.setdefault(ts(m["t"]).date(), []).append(m)
+    other = min((k for k in days if k > day), default=None) if done else max((k for k in days if k < day and any(m["score"] for m in days[k])), default=None)
+    if not other:
+        return
+    y = 339
+    d.line([x, y - 5, x + w, y - 5], fill=0)
+    T(x, y + 12, ("Další program: " if done else "Poslední výsledky: ") + f"{rel(other, now.date())}, {KOLA.get(days[other][0]['round'], '')}", F(16, "Bold"))
+    known = [m for m in days[other] if m["p1"] or m["p2"]][:8]
+    if not known:
+        return T(x, y + 32, f"od {hm(ts(days[other][0]['t']))}, soupeři zatím neznámí", F(16, "Medium"))
+    half = (len(known) + 1) // 2
+    names = [surname(p) for p in {p for m in known for p in (m["p1"], m["p2"]) if p}]
+    for i, m in enumerate(known):
+        xx, yy = x + (i // half) * 190, y + 27 + (i % half) * 15
+        p, q = ((n[0] + ". " if names.count(surname(n)) > 1 else "") + surname(n) if n else "?" for n in (m["p1"], m["p2"]))
+        sc = m["score"]
+        T(xx, yy, *shrink(f"{p} {sc[0]}:{sc[1]} {q}" if sc else f"{p} – {q}", 15, "Medium", 180))
 
 
 def p_premier(pl, x, w):
@@ -439,7 +494,7 @@ def p_f1(cal, off, st, now):
         r = nxt[0]
         t = sorted(ts(v).date() for k, v in r["sessions"].items() if k in RELACE)
         name = (off or {}).get(f"{r['year']} {r['name']}") or f"F1 {GP.get(r['name'], r['name'])}"
-        weekend(14, 200, name, r, RELACE, now, t[0], t[-1])
+        weekend(14, 200, "f1", name, r, RELACE, now, t[0], t[-1])
     else:
         T(14, 160, "Formule 1", F(28, "Bold"))
         empty(14, 208, "Program teď není", "k dispozici.")
@@ -449,18 +504,16 @@ def p_f1(cal, off, st, now):
     table(14, 200, "Jezdci F1", f"konec {st['year']}" if done else f"po {st['round']}. závodě", st["drivers"])
 
 
-def p_moto(cal, st, dday, dms, pl, now):
-    """Vpravo od F1: dokud se hrají šipky, tak šipky, potom víkend MotoGP. Pod tím první tři jezdci MotoGP."""
+def p_moto(cal, st, pl, now):
+    """Vpravo od F1: v hrací den Premier League šipky, jinak víkend MotoGP. Pod tím první tři jezdci MotoGP."""
     day = dt.date.fromisoformat
-    if dms:
-        p_darts(dday, dms, now, 236, 220)
-    elif pl:
+    if pl:
         p_premier(pl, 236, 220)
     else:
         nxt = [r for r in cal or [] if (ts(r["sessions"]["RAC"]) + dt.timedelta(hours=1) > now if "RAC" in r["sessions"]
                                         else day(r["to"]) >= now.date())]
         if nxt:
-            weekend(236, 220, nxt[0]["name"], nxt[0], MOTO, now, day(nxt[0]["from"]), day(nxt[0]["to"]))
+            weekend(236, 220, "motogp", nxt[0]["name"], nxt[0], MOTO, now, day(nxt[0]["from"]), day(nxt[0]["to"]))
         else:
             T(236, 160, "MotoGP", F(28, "Bold"))
             empty(236, 208, "Program teď není k dispozici.")
@@ -469,6 +522,61 @@ def p_moto(cal, st, dday, dms, pl, now):
     past = [r for r in cal or [] if r["year"] == st["year"] and day(r["to"]) < now.date()]
     left = [r for r in cal or [] if r["year"] == st["year"] and day(r["to"]) >= now.date()]
     table(236, 220, "Jezdci MotoGP", f"po {len(past)}. závodě" if left else f"konec {st['year']}", st["riders"])
+
+
+def p_kometa_wide(gs, tab, now):
+    """Pravá půlka během MS v šipkách: výsledek, forma, tabulka a program."""
+    x, xr = 414, 786
+    big = logo("kometa", x, 188, 150, 92, "lm")
+    if not big:
+        T(x, 165, "Kometa Brno", F(30, "Bold"))
+    if gs is None:
+        return empty(x, 262, "Zápasy nejsou k dispozici.")
+    past = [g for g in gs if g["score"]]
+
+    def won(g):
+        return (g["score"][0] > g["score"][1]) == g["home"]
+    if past:
+        g = past[-1]
+        gd = dt.date.fromisoformat(g["date"])
+        d.rectangle([576, 142, xr, 206], fill=0)
+        T(632, 191, f"{g['score'][0]}:{g['score'][1]}", F(52, "Bold"), 1, "ms")
+        ex = {"pp": " v prodl.", "sn": " na nájezdy"}.get(g.get("extra"), "")
+        T(686, 161, *shrink(("výhra" if won(g) else "prohra") + ex, 18, "Bold", 94), 1)
+        T(686, 180, *shrink(("doma, " if g["home"] else "venku, ") + KRATCE.get(g["opp_short"], g["opp"]), 17, "SemiBold", 94), 1)
+        T(686, 198, f"{DN[gd.weekday()]} {gd.day}. {gd.month}.", F(16, "Medium"), 1)
+        T(576, 229, "forma", F(16, "Medium"))
+        for i, g in enumerate(past[-6:]):     # nejnovější vpravo, výhra plná, prohra prázdná
+            xx, ok = 622 + i * 28, won(g)
+            d.rectangle([xx, 214, xx + 23, 233], fill=0 if ok else 1, outline=0)
+            T(xx + 12, 230, "V" if ok else "P", F(17, "Bold"), 1 if ok else 0, "ms")
+    d.line([x, 243, xr, 243], fill=0)
+    nxt = [g for g in gs if not g["score"] and g["date"] >= f"{now:%Y-%m-%d}"]
+    T(x, 262, "Další zápasy", F(18, "Bold"))
+    if not nxt:
+        empty(x, 286, "zatím nejsou vypsané")
+    for i, g in enumerate(nxt[:6]):
+        y, gd, w = 285 + i * 25, dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
+        T(x, y, rel(gd, now.date()), F(17, "Bold" if i == 0 else "Medium"))
+        T(x + 107, y, g["time"] or "?", F(17, "Bold" if i == 0 else "Medium"), a="rs")
+        T(x + 115, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]) + ("" if g["home"] else " (v)"), 18, w, 106))
+    xt = 652
+    d.line([xt - 10, 250, xt - 10, 412], fill=0)
+    T(xt, 262, "Tabulka", F(18, "Bold"))
+    if not tab:
+        return empty(xt, 286, "není k dispozici")
+    k = next(i for i, t in enumerate(tab) if t["name"] == "Kometa")
+    lo = max(0, min(k - 3, len(tab) - 6))
+    for i, t in enumerate(tab[lo:lo + 6]):
+        y, me = 285 + i * 25, t["name"] == "Kometa"
+        if me:
+            d.rectangle([xt - 4, y - 17, xr, y + 6], fill=0)
+        T(xt + 20, y, f"{t['pos']}.", F(17, "Bold"), int(me), "rs")
+        T(xt + 25, y, *shrink(TABULKA.get(t["name"], t["name"]), 17, "Bold" if me else "SemiBold", 82), int(me))
+        T(xr - 3, y, str(t["pts"]), F(17, "Bold"), int(me), "rs")
+
+
+TABULKA = {"Č.Budějovice": "Budějovice", "Hradec Králové": "Hradec", "Karlovy Vary": "K. Vary", "Mladá Boleslav": "Boleslav"}
 
 
 def p_kometa(gs, now):
@@ -553,9 +661,13 @@ def main():
     mst, _ = data.cached("motogp_top3", data.motogp_standings, 15)
     ko, _ = data.cached("kometa", data.kometa, 4)
     ns, _ = data.cached("zpravy", data.news, 4)
-    dday, dms = darts_day(data.darts()[0], now)
+    ms, _ = data.darts()
+    dday, dms = darts_day(ms, now)
+    tab, _ = data.cached("tabulka", data.kometa_table, 4) if dms else (None, None)
     pl = data.premier(now.date())
-    for fn, a in ((p_date, (now,)), (p_weather, (wx, now)), (p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, dday, dms, pl, now)), (p_kometa, (ko, now)), (p_news, (ns, now))):
+    for fn, a in ((p_date, (now,)), (p_weather, (wx, now)), (p_news, (ns, now)),
+                  *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
+                    ((p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, pl, now)), (p_kometa, (ko, now))))):
         try:
             fn(*a)
         except Exception as e:       # jeden rozbitý panel nesmí shodit celý displej
@@ -563,8 +675,11 @@ def main():
             if os.environ.get("DEBUG"):
                 raise
     d.rectangle([220, 130, W, 131], fill=0)
-    d.rectangle([0, 297, 470, 298], fill=0)
-    d.rectangle([470, 132, 471, 417], fill=0)
+    if dms:
+        d.rectangle([399, 132, 400, 417], fill=0)
+    else:
+        d.rectangle([0, 297, 470, 298], fill=0)
+        d.rectangle([470, 132, 471, 417], fill=0)
     d.rectangle([0, 417, W, 418], fill=0)
     out = HERE / "out"
     out.mkdir(exist_ok=True)

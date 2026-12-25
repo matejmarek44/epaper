@@ -19,7 +19,7 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 ## Dobré vědět
 
 - Všechny časy jsou české. F1 ukazuje nejbližší závod s oficiálním názvem a po něm se sama posune.
-- Vedle F1 jsou šipky, dokud se hraje MS (do 9 h ráno včerejší výsledky). Jinak je tam nejbližší víkend MotoGP.
+- Dokud se hraje MS v šipkách, je levá půlka pro šipky a pravá pro Kometu (do 9 h ráno včerejší výsledky). F1 a MotoGP se samy vrátí po jeho skončení.
 - Premier League v šipkách se ukáže jen v hrací den. Termíny 2027 jsou v `data.py` v seznamu `PREMIER_LEAGUE`, na další rok je přepiš.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).

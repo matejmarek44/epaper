@@ -168,7 +168,7 @@ def motogp_standings():
             continue
         if rows:
             return {"year": yy, "riders": [{"name": r["rider"]["full_name"].split(" ", 1)[-1], "pos": r["position"],
-                                            "pts": r["points"], "team": "motogp"} for r in rows[:3]]}
+                                            "pts": r["points"], "team": "-"} for r in rows[:3]]}
     raise ValueError("žádné pořadí")
 
 
@@ -230,6 +230,20 @@ def kometa():
     raise ValueError("žádné zápasy")
 
 
+def kometa_table():
+    """Celkové pořadí extraligy z webu klubu."""
+    n = dt.datetime.now(TZ)
+    page = get(f"https://hc-kometa.cz/tabulka.asp?sezona={n.year + (n.month >= 8)}").content.decode("cp1250", "replace")
+    out = []
+    for r in re.findall(r"<tr.*?</tr>", re.search(r"<table.*?</table>", page, re.S)[0], re.S)[1:]:
+        c = [" ".join(html.unescape(re.sub("<[^>]+>", " ", x)).split()) for x in re.findall(r"<t[hd].*?</t[hd]>", r, re.S)]
+        if len(c) >= 12 and c[0].rstrip(".").isdigit():
+            out.append({"pos": int(c[0].rstrip(".")), "name": c[1], "gp": int(c[2]), "pts": int(c[11])})
+    if not any(t["name"] == "Kometa" for t in out):
+        raise ValueError("tabulka se nepřečetla")
+    return out
+
+
 # ---------- MS v šipkách (PDC) ----------
 def parse_darts(page):
     j = json.loads(re.search(r'id="live-config">(.*?)</script>', page, re.S)[1])
@@ -238,16 +252,23 @@ def parse_darts(page):
     def name(p):
         return j["players"][p][0] if p in j["players"] else None      # soupeř z pavouka ještě není známý
 
+    def country(p):
+        return (j["players"].get(p) or [None, ""])[1]
+
     out = []
     for mid, m in sorted(j["matches"].items(), key=lambda kv: kv[1]["o"]):
         g = {"t": dt.datetime.fromisoformat(m["s"]).replace(tzinfo=tz).isoformat(), "round": m["r"],
-             "p1": name(m["p1"]), "p2": name(m["p2"]), "score": None}
+             "p1": name(m["p1"]), "p2": name(m["p2"]), "score": None,
+             "c1": country(m["p1"]), "c2": country(m["p2"]), "sets": m.get("w"), "avg": None}
         if m["st"] == "completed":
             a = page.find(f'data-live-match="{mid}"')
             block = page[a:page.find("</article>", a)] if a >= 0 else ""
             sc = [re.search(rf'data-live-score="{k}"[^>]*>\s*(\d+)\s*<', block) for k in (1, 2)]
             if all(sc):
                 g["score"] = [int(x[1]) for x in sc]
+            av = [re.search(rf'data-live-avg="{k}"[^>]*>[^<\d]*([\d.]+)', block) for k in (1, 2)]
+            if all(av):
+                g["avg"] = [float(x[1]) for x in av]
         out.append(g)
     if not out:
         raise ValueError("žádné zápasy")
