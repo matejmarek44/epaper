@@ -279,12 +279,12 @@ def darts():
     """Ptá se často jen tehdy, když se čeká na výsledek, jinak jednou za 6 hodin."""
     now, wait = dt.datetime.now(TZ), 6 * 60
     try:
-        old = json.loads((CACHE / "sipky.json").read_text(encoding="utf-8"))["d"]
+        old = json.loads((CACHE / "sipky2.json").read_text(encoding="utf-8"))["d"]
         if any(not g["score"] and dt.timedelta(0) < now - dt.datetime.fromisoformat(g["t"]) < dt.timedelta(days=2) for g in old):
             wait = 4
     except (OSError, ValueError, KeyError):
         pass
-    return cached("sipky", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
+    return cached("sipky2", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
 
 
 # ---------- Premier League v šipkách ----------
