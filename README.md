@@ -18,9 +18,10 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 
 ## Dobré vědět
 
-- Všechny časy jsou české. F1 ukazuje nejbližší závod a po něm se sama posune.
-- MS v šipkách ukazuje program dne a výsledky dohraných zápasů, do 9 h ráno včerejší výsledky. Mimo mistrovství je na jeho místě další závod F1.
-- Premier League v šipkách se ukáže jen v hrací den, jindy je tam další závod F1. Termíny 2027 jsou v `data.py` v seznamu `PREMIER_LEAGUE`, na další rok je přepiš.
+- Všechny časy jsou české. F1 ukazuje nejbližší závod s oficiálním názvem a po něm se sama posune.
+- Vedle F1 jsou šipky, dokud se hraje MS (do 9 h ráno včerejší výsledky). Jinak je tam nejbližší víkend MotoGP.
+- Premier League v šipkách se ukáže jen v hrací den. Termíny 2027 jsou v `data.py` v seznamu `PREMIER_LEAGUE`, na další rok je přepiš.
+- Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
 - Zprávy jsou titulky z webu F1sport.cz. Čerstvé přestupy, smlouvy a změny v týmech mají přednost a jsou tučně. Štítek NOVÉ znamená méně než 4 hodiny.
 - Plán je každých 5 minut, GitHub ale běhy občas zpozdí nebo vynechá. Čas posledního překreslení je vlevo nahoře („stav“).
@@ -35,4 +36,4 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 
 Na Windows přidej `pip install tzdata`. Obrázek bude v `out/obrazovka.png`.
 
-Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, hc-kometa.cz, darts-championship.com, F1sport.cz, Wikipedie (CC BY-SA 4.0). Písmo Barlow (OFL).
+Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, darts-championship.com, F1sport.cz, Wikipedie (CC BY-SA 4.0). Písmo Barlow (OFL).

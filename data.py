@@ -1,5 +1,5 @@
 """Stahování dat. Když zdroj vypadne, použije se poslední uložená verze z cache/."""
-import datetime as dt, html, json, re, sys, time
+import datetime as dt, html, json, math, re, sys, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import requests
@@ -98,6 +98,95 @@ def f1_standings():
                     "teams": [{"name": x["Constructor"]["name"], "pos": x.get("position", "–"), "pts": x["points"],
                                "team": x["Constructor"]["constructorId"]} for x in c[0]["ConstructorStandings"][:3]]}
     raise ValueError("žádné pořadí")
+
+
+# Jak najít závod v oficiálním názvu, který nemusí být anglicky (GRANDE PRÉMIO DE PORTUGAL).
+F1_NAZEV = {"Canadian": "CANADA", "Monaco": "DE MONACO", "Portuguese": "PORTUGAL", "Spanish": "ESPAÑA", "Italian": "ITALIA",
+            "Mexican": "MÉXICO", "Brazilian": "PAULO", "Barcelona-Catalunya": "CATALUNYA"}
+
+
+def pretty(name):
+    """FORMULA 1 GULF AIR BAHRAIN GRAND PRIX 2027 -> Formula 1 Gulf Air Bahrain Grand Prix 2027"""
+    keep, small = {"STC", "MSC", "AWS", "BWT", "TIM", "UK", "USA", "BK8", "DHL", "PT"}, {"DE", "DU", "LA", "OF", "THE", "AND", "DO", "DI", "DEL"}
+    out = []
+    for i, w in enumerate(name.replace("’", "'").split()):
+        out.append(w if w in keep else w.lower() if w in small and i else "d'" + w[2:].capitalize() if w.startswith("D'") else
+                   "-".join(p.capitalize() for p in w.split("-")))
+    return " ".join(out)
+
+
+def f1_names():
+    """Oficiální názvy víkendů z formula1.com: {"2027 Bahrain": "Formula 1 Gulf Air Bahrain Grand Prix 2027"}"""
+    y, out = dt.datetime.now(TZ).year, {}
+    for yy in (y, y + 1):
+        try:
+            page = html.unescape(get(f"https://www.formula1.com/en/racing/{yy}").content.decode("utf-8", "replace"))
+        except requests.HTTPError:
+            continue
+        names = {" ".join(n.split()) for n in re.findall(rf"FORMULA 1 [^\"<\\]{{5,80}}?{yy}", page)}
+        for r in get(f"https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{yy}.json").json()["races"]:
+            key = F1_NAZEV.get(r["name"], r["name"].upper() + " GRAND PRIX")
+            hit = sorted(n for n in names if re.search(rf"{re.escape(key)}( {yy})?$|{re.escape(key)} ", n))
+            if hit:
+                out[f"{yy} {r['name']}"] = pretty(hit[0])
+    if not out:
+        raise ValueError("žádné názvy")
+    return out
+
+
+# ---------- MotoGP (oficiální rozhraní motogp.com) ----------
+MOTOGP = "https://api.motogp.pulselive.com/motogp"
+
+
+def motogp_calendar():
+    y, out = dt.datetime.now(TZ).year, []
+    for yy in (y, y + 1):
+        for e in get(f"{MOTOGP}/v1/events?seasonYear={yy}").json():
+            if e["kind"] != "GP" or e.get("status") in ("CANCELLED", "CANCELED"):
+                continue
+            ses = {}
+            for b in e.get("broadcasts") or []:
+                if (b.get("category") or {}).get("acronym") == "MGP" and b.get("type") == "SESSION":
+                    ses.setdefault(b["shortname"], dt.datetime.strptime(b["date_start"], "%Y-%m-%dT%H:%M:%S%z").isoformat())
+            out.append({"name": pretty(e["name"]), "round": e["sequence"], "year": yy, "sessions": ses,
+                        "from": e["date_start"][:10], "to": e["date_end"][:10]})
+    if not out:
+        raise ValueError("prázdný kalendář MotoGP")
+    return sorted(out, key=lambda e: e["from"])
+
+
+def motogp_standings():
+    y = dt.datetime.now(TZ).year
+    seasons = {s["year"]: s["id"] for s in get(f"{MOTOGP}/v1/results/seasons").json()}
+    for yy in (y + 1, y, y - 1):              # nová sezona ještě nemusí mít body
+        if yy not in seasons:
+            continue
+        cat = next(c["id"] for c in get(f"{MOTOGP}/v1/results/categories?seasonUuid={seasons[yy]}").json() if c["name"].startswith("MotoGP"))
+        try:
+            rows = get(f"{MOTOGP}/v2/results/world-standings?season={seasons[yy]}&category={cat}&type=rider").json()["classification"]["rider"]
+        except requests.HTTPError:
+            continue
+        if rows:
+            return {"year": yy, "riders": [{"name": r["rider"]["full_name"].split(" ", 1)[-1], "pos": r["position"],
+                                            "pts": r["points"], "team": "motogp"} for r in rows[:3]]}
+    raise ValueError("žádné pořadí")
+
+
+# ---------- Slunce (výpočet, nic se nestahuje) ----------
+def sun(day):
+    """Východ a západ slunce v Hrušovanech, přesnost zhruba na minutu."""
+    n = day.toordinal() - dt.date(2000, 1, 1).toordinal() - LON / 360
+    M = math.radians((357.5291 + .98560028 * n) % 360)
+    C = 1.9148 * math.sin(M) + .02 * math.sin(2 * M) + .0003 * math.sin(3 * M)
+    L = math.radians((math.degrees(M) + C + 282.9372) % 360)
+    noon = 2451545.0 + n + .0053 * math.sin(M) - .0069 * math.sin(2 * L)
+    dec = math.asin(math.sin(L) * math.sin(math.radians(23.44)))
+    la = math.radians(LAT)
+    w = math.degrees(math.acos((math.sin(math.radians(-.833)) - math.sin(la) * math.sin(dec)) / (math.cos(la) * math.cos(dec))))
+
+    def local(jd):
+        return dt.datetime.fromtimestamp((jd - 2440587.5) * 86400 + 30, TZ)
+    return local(noon - w / 360), local(noon + w / 360)
 
 
 # ---------- Kometa ----------
