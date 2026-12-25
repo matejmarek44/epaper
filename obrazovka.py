@@ -1,5 +1,5 @@
 """Vykreslí černobílou obrazovku 800 x 480 pro e-paper do out/obrazovka.png."""
-import datetime as dt, math, os, re, sys
+import datetime as dt, json, math, os, re, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import data
@@ -256,7 +256,7 @@ def rain_graph(hs, x0, step):
 
 def wrap(s, f, w):
     out = [""]
-    for word in s.split(" "):
+    for word in s.replace(" °C", "\u00a0°C").split(" "):   # číslo a °C zůstanou spolu
         if d.textlength((out[-1] + " " + word).strip(), font=f) <= w:
             out[-1] = (out[-1] + " " + word).strip()
         else:
@@ -546,24 +546,46 @@ def span(a, b):
     return f"{a.day}.–{b.day}. {b.month}." if a.month == b.month else f"{a.day}. {a.month}.–{b.day}. {b.month}."
 
 
+OKRUHY = json.loads((HERE / "okruhy.json").read_text(encoding="utf-8"))
+
+
+def circuit(kind, key, x, y, w, h):
+    """Náčrtek okruhu do rámečku, zarovnaný doprava. Neznámý okruh se vynechá."""
+    p = OKRUHY[kind].get(key)
+    if not p:
+        return False
+    k = min((w - 4) / max(a for a, _ in p), (h - 4) / max(b for _, b in p))
+    ox, oy = x + w - 2 - k * max(a for a, _ in p), y + (h - k * max(b for _, b in p)) / 2
+    q = [(ox + a * k, oy + b * k) for a, b in p]
+    d.line(q + [q[0]], fill=0, width=3, joint="curve")
+    return True
+
+
 def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now):
     """Půlka displeje pro F1 nebo MotoGP: víkend, minulý závod, příští závod a dvě pořadí."""
-    w, x2, xr = 372, x + 198, x + 372
+    w, x2, xr, top = 372, x + 198, x + 372, 199
     if not logo(mark, x, 146, 120, 19, "lm"):
         T(x, 154, title, F(24, "Bold"))
     if wk:
         n = (wk["a"] - now.date()).days
-        T(xr, 153, dny(n) if n > 0 else "tento víkend", F(20, "Bold"), a="rs")
-        T(x, 176, *shrink(wk["name"], 20, "Bold", w))
-        T(x, 193, f"{wk['round']}. závod, {span(wk['a'], wk['b'])}", F(16, "Medium"))
+        full = xr - 116 if circuit(mark, wk["key"], xr - 106, 136, 106, 68 if mark == "f1" else 60) else xr
+        T(full, 153, dny(n) if n > 0 else "tento víkend", F(19, "Bold"), a="rs")
+        for size in range(20, 13, -1):
+            lines = wrap(wk["name"], F(size, "Bold"), full - x)
+            if len(lines) == 1 or len(lines) == 2 and size <= 17:
+                break
+        top = 199 if len(lines) == 1 else 208
+        for i, line in enumerate(lines[:2]):
+            T(x, (175 if len(lines) == 1 else 171) + i * 16, line, F(size, "Bold"))
+        T(x, top - 6, f"{wk['round']}. závod, {span(wk['a'], wk['b'])}", F(16, "Medium"))
         ses = sorted((ts(t), names[k]) for k, t in wk["sessions"].items() if k in names)
         if not ses:
-            empty(x, 224, "Časy zatím", "nejsou vypsané.")
-        step = min(20, 98 / max(1, len(ses)))
+            empty(x, top + 25, "Časy zatím", "nejsou vypsané.")
+        step = min(20, (297 - top) / max(1, len(ses)))
         size = 17 if step >= 17 else 15 if step >= 15 else 14 if step >= 13.5 else 13
         nxt = next((i for i, (t, _) in enumerate(ses) if t > now), None)
         for i, (t, k) in enumerate(ses):
-            y, c = round(202 + step * (i + 1) - (step - size) / 2 - 2), int(i == nxt)
+            y, c = round(top + 3 + step * (i + 1) - (step - size) / 2 - 2), int(i == nxt)
             if c:
                 d.rectangle([x, y - size + 2, x + 180, y + (3 if size > 14 else 1)], fill=0)
             T(x + 5, y, DN[t.weekday()], F(size, "Medium"), c)
@@ -571,12 +593,12 @@ def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now)
             T(x + 79, y, *shrink(k, size, "Bold" if c or k == "Závod" else "Medium", 98), c)
     else:
         T(x, 224, "Program teď není k dispozici.", F(17, "Medium"))
-    d.line([x, 199, xr, 199], fill=0)
-    d.line([x + 189, 204, x + 189, 411], fill=0)
+    d.line([x, top, xr, top], fill=0)
+    d.line([x + 189, top + 5, x + 189, 411], fill=0)
     if res:
-        T(x2, 217, *shrink("Minule: " + res_name, 17, "Bold", 174))
+        T(x2, top + 18, *shrink("Minule: " + res_name, 17, "Bold", 174))
         for i, r in enumerate(res["top"][:3]):
-            y, gap = 238 + i * 19, r["gap"].replace(".", ",") if i else "vítěz"
+            y, gap = top + 38 + i * (19 if top < 205 else 17), r["gap"].replace(".", ",") if i else "vítěz"
             T(x2 + 16, y, f"{i + 1}.", F(17, "Bold"), a="rs")
             T(xr, y, gap, F(15, "Medium"), a="rs")
             T(x2 + 22, y, *shrink(r["name"], 18, "Bold" if i == 0 else "SemiBold", 146 - d.textlength(gap, font=F(15, "Medium"))))
@@ -611,7 +633,7 @@ def p_f1_half(cal, off, st, now, res):
         t = sorted(ts(v).date() for k, v in r["sessions"].items() if k in RELACE)
         return t[0], t[-1]
     nxt = [r for r in cal or [] if ts(r["gp"]) + dt.timedelta(hours=2) > now]
-    wk = dict(nxt[0], name=name(nxt[0]), a=days(nxt[0])[0], b=days(nxt[0])[1]) if nxt else None
+    wk = dict(nxt[0], key=nxt[0]["name"], name=name(nxt[0]), a=days(nxt[0])[0], b=days(nxt[0])[1]) if nxt else None
     after = f"{GP.get(nxt[1]['name'], nxt[1]['name'])}, {span(*days(nxt[1]))}" if len(nxt) > 1 else ""
     done = st and cal and not [r for r in cal if r["year"] == st["year"] and ts(r["gp"]) > now]
     motor_half(14, "f1", "Formule 1", wk, RELACE, after, res, GP.get(res["name"], res["name"]) if res else "",
@@ -621,11 +643,14 @@ def p_f1_half(cal, off, st, now, res):
 def p_moto_half(cal, st, now, res):
     day = dt.date.fromisoformat
 
+    def place(n):
+        n = re.sub(r"^Grand Prix (of |de |d')?(the )?", "", n, flags=re.I).strip()
+        return "San Marino" if n.startswith("San Marino") else n
+
     def short(n):
-        n = re.sub(r"^Grand Prix (of |de |d')?(the )?", "", n)
-        return MGP.get(n, n)
+        return MGP.get(place(n), place(n))
     nxt = [r for r in cal or [] if (ts(r["sessions"]["RAC"]) + dt.timedelta(hours=1) > now if "RAC" in r["sessions"] else day(r["to"]) >= now.date())]
-    wk = dict(nxt[0], a=day(nxt[0]["from"]), b=day(nxt[0]["to"])) if nxt else None
+    wk = dict(nxt[0], key=place(nxt[0]["name"]), a=day(nxt[0]["from"]), b=day(nxt[0]["to"])) if nxt else None
     after = f"{short(nxt[1]['name'])}, {span(day(nxt[1]['from']), day(nxt[1]['to']))}" if len(nxt) > 1 else ""
     past = [r for r in cal or [] if st and r["year"] == st["year"] and day(r["to"]) < now.date()]
     left = [r for r in cal or [] if st and r["year"] == st["year"] and day(r["to"]) >= now.date()]

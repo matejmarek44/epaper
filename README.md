@@ -27,6 +27,8 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 - Když Kometa hraje, je v černém rámečku živé skóre místo minulého zápasu.
 - Od konce závodu F1 nebo MotoGP do úterní půlnoci je místo programu top 3 a posuny v šampionátu.
 - Výstrahy ČHMÚ (jen pro ORP Židlochovice, `ORP` v `data.py`) zaberou první řádek zpráv, když platí nebo začnou do 24 hodin.
+- Od 31. 5. 2027 9:00 (po MS v hokeji) hokej zmizí a F1 s MotoGP mají každá půlku. Datum je v `obrazovka.py` ve funkci `halves`.
+- Náčrtky okruhů jsou v `okruhy.json` podle názvu závodu. Okruh, který tam není (zatím Adelaide v MotoGP), se nenakreslí.
 - Procenta u zápasů jsou vlastní odhad šance na výhru, ne kurzy sázkovek. Přepočítávají se při každém běhu:
   - Kometa: síla týmů po každém zápase extraligy (vyladěno na třech sezonách), domácí led, před zápasem chybějící stálí hráči ze sestavy, při zápase skóre a zbývající čas.
   - Šipky: žebříček PDC, při zápase stav na sety a legy.
@@ -47,4 +49,4 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 
 Na Windows přidej `pip install tzdata`. Obrázek bude v `out/obrazovka.png`.
 
-Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, ČHMÚ (výstrahy), darts-championship.com, F1sport.cz, Al Kamel Systems (Daytona). Písmo Barlow (OFL).
+Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, ČHMÚ (výstrahy), darts-championship.com, F1sport.cz, Al Kamel Systems (Daytona). Tvary okruhů: © přispěvatelé OpenStreetMap (ODbL) a bacinger/f1-circuits (MIT). Písmo Barlow (OFL).
