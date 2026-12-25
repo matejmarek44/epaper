@@ -1,0 +1,36 @@
+name: Obrazovka
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "3-58/5 * * * *"   # každých 5 minut, ve dne v noci (častěji to GitHub neumí)
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: obrazovka
+  cancel-in-progress: false
+jobs:
+  kresli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/cache@v6
+        with:
+          path: cache
+          key: data-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: data-
+      - run: pip install -q -r requirements.txt
+      - name: Vykreslit
+        run: python obrazovka.py
+      - name: Uložit obrázek do větve obraz
+        run: bash nahraj.sh
+      - name: Udržet plán zapnutý   # GitHub ho jinak po 60 dnech bez aktivity vypne
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '[ "$(date -u +%d%H)" != "0103" ] || gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/obrazovka.yml/enable"'
