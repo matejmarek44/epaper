@@ -94,9 +94,9 @@ def f1_standings():
         if c and d:
             return {"year": yy, "round": int(c[0]["round"]),
                     "drivers": [{"name": x["Driver"]["familyName"], "pos": x.get("position", "–"), "pts": x["points"],
-                                 "team": x["Constructors"][-1]["constructorId"]} for x in d[0]["DriverStandings"][:3]],
+                                 "team": x["Constructors"][-1]["constructorId"]} for x in d[0]["DriverStandings"][:5]],
                     "teams": [{"name": x["Constructor"]["name"], "pos": x.get("position", "–"), "pts": x["points"],
-                               "team": x["Constructor"]["constructorId"]} for x in c[0]["ConstructorStandings"][:3]]}
+                               "team": x["Constructor"]["constructorId"]} for x in c[0]["ConstructorStandings"][:5]]}
     raise ValueError("žádné pořadí")
 
 
@@ -167,8 +167,9 @@ def motogp_standings():
         except requests.HTTPError:
             continue
         if rows:
-            return {"year": yy, "riders": [{"name": r["rider"]["full_name"].split(" ", 1)[-1], "pos": r["position"],
-                                            "pts": r["points"], "team": "-"} for r in rows[:3]]}
+            teams = get(f"{MOTOGP}/v2/results/world-standings?season={seasons[yy]}&category={cat}&type=team").json()["classification"]["team"] or []
+            return {"year": yy, "teams": [{"name": t["team"], "pos": t["position"], "pts": t["points"], "team": "-"} for t in teams[:5]], "riders": [{"name": r["rider"]["full_name"].split(" ", 1)[-1], "pos": r["position"],
+                                            "pts": r["points"], "team": "-"} for r in rows[:5]]}
     raise ValueError("žádné pořadí")
 
 

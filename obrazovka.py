@@ -1,5 +1,5 @@
 """Vykreslí černobílou obrazovku 800 x 480 pro e-paper do out/obrazovka.png."""
-import datetime as dt, math, os, sys
+import datetime as dt, math, os, re, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import data
@@ -519,7 +519,7 @@ def p_f1(cal, off, st, now, res=None):
     if not st:
         return empty(14, 320, "Pořadí F1 není k dispozici.")
     done = cal and not [r for r in cal if r["year"] == st["year"] and ts(r["gp"]) > now]
-    table(14, 200, "Jezdci F1", f"konec {st['year']}" if done else f"po {st['round']}. závodě", st["drivers"], res["move"] if new else None)
+    table(14, 200, "Jezdci F1", f"konec {st['year']}" if done else f"po {st['round']}. závodě", st["drivers"][:3], res["move"] if new else None)
 
 
 def p_moto(cal, st, now, res=None):
@@ -539,7 +539,109 @@ def p_moto(cal, st, now, res=None):
         return empty(236, 320, "Pořadí MotoGP není k dispozici.")
     past = [r for r in cal or [] if r["year"] == st["year"] and day(r["to"]) < now.date()]
     left = [r for r in cal or [] if r["year"] == st["year"] and day(r["to"]) >= now.date()]
-    table(236, 220, "Jezdci MotoGP", f"po {len(past)}. závodě" if left else f"konec {st['year']}", st["riders"], res["move"] if new else None)
+    table(236, 220, "Jezdci MotoGP", f"po {len(past)}. závodě" if left else f"konec {st['year']}", st["riders"][:3], res["move"] if new else None)
+
+
+def span(a, b):
+    return f"{a.day}.–{b.day}. {b.month}." if a.month == b.month else f"{a.day}. {a.month}.–{b.day}. {b.month}."
+
+
+def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now):
+    """Půlka displeje pro F1 nebo MotoGP: víkend, minulý závod, příští závod a dvě pořadí."""
+    w, x2, xr = 372, x + 198, x + 372
+    if not logo(mark, x, 146, 120, 19, "lm"):
+        T(x, 154, title, F(24, "Bold"))
+    if wk:
+        n = (wk["a"] - now.date()).days
+        T(xr, 153, dny(n) if n > 0 else "tento víkend", F(20, "Bold"), a="rs")
+        T(x, 176, *shrink(wk["name"], 20, "Bold", w))
+        T(x, 193, f"{wk['round']}. závod, {span(wk['a'], wk['b'])}", F(16, "Medium"))
+        ses = sorted((ts(t), names[k]) for k, t in wk["sessions"].items() if k in names)
+        if not ses:
+            empty(x, 224, "Časy zatím", "nejsou vypsané.")
+        step = min(20, 98 / max(1, len(ses)))
+        size = 17 if step >= 17 else 15 if step >= 15 else 14 if step >= 13.5 else 13
+        nxt = next((i for i, (t, _) in enumerate(ses) if t > now), None)
+        for i, (t, k) in enumerate(ses):
+            y, c = round(202 + step * (i + 1) - (step - size) / 2 - 2), int(i == nxt)
+            if c:
+                d.rectangle([x, y - size + 2, x + 180, y + (3 if size > 14 else 1)], fill=0)
+            T(x + 5, y, DN[t.weekday()], F(size, "Medium"), c)
+            T(x + 70, y, hm(t), F(size, "Bold"), c, "rs")
+            T(x + 79, y, *shrink(k, size, "Bold" if c or k == "Závod" else "Medium", 98), c)
+    else:
+        T(x, 224, "Program teď není k dispozici.", F(17, "Medium"))
+    d.line([x, 199, xr, 199], fill=0)
+    d.line([x + 189, 204, x + 189, 411], fill=0)
+    if res:
+        T(x2, 217, *shrink("Minule: " + res_name, 17, "Bold", 174))
+        for i, r in enumerate(res["top"][:3]):
+            y, gap = 238 + i * 19, r["gap"].replace(".", ",") if i else "vítěz"
+            T(x2 + 16, y, f"{i + 1}.", F(17, "Bold"), a="rs")
+            T(xr, y, gap, F(15, "Medium"), a="rs")
+            T(x2 + 22, y, *shrink(r["name"], 18, "Bold" if i == 0 else "SemiBold", 146 - d.textlength(gap, font=F(15, "Medium"))))
+    if after:
+        T(x2, 297, *shrink("Potom: " + after, 16, "Medium", 174))
+    d.line([x, 303, xr, 303], fill=0)
+    move = res["move"] if fresh(res, now) else {}
+    for xx, right, (head, rows) in ((x, x + 180, tabs[0]), (x2, xr, tabs[1])):
+        T(xx, 320, head, F(18, "Bold"))
+        if xx == x:
+            T(right, 320, note, F(14, "Medium"), a="rs")
+        for i, r in enumerate(rows or []):
+            y, p = 340 + i * 18, f"{float(r['pts']):g}".replace(".", ",")
+            T(xx + 17, y, f"{r['pos']}.", F(17, "Bold"), a="rs")
+            T(right, y, p, F(17, "Bold"), a="rs")
+            room = right - xx - 32 - d.textlength(p, font=F(17, "Bold"))
+            if xx == x and move.get(str(r["pos"])):
+                room -= arrow(right - d.textlength(p, font=F(17, "Bold")) - 8, y - 1, move[str(r["pos"])]) + 8
+            T(xx + 24, y, *shrink(TYMY.get(r["name"], next((v for k, v in TYMY.items() if k in r["name"]), r["name"])), 18, "SemiBold", room))
+
+
+TYMY = {"RB F1 Team": "Racing Bulls", "Aston Martin": "Aston Martin", "Lenovo": "Ducati Lenovo", "Trackhouse": "Trackhouse", "VR46": "Ducati VR46",
+        "Gresini": "Gresini", "Red Bull KTM": "Red Bull KTM", "Tech3": "KTM Tech3", "LCR": "Honda LCR", "Pramac": "Yamaha Pramac",
+        "Monster Energy": "Yamaha", "HRC": "Honda HRC"}
+
+
+def p_f1_half(cal, off, st, now, res):
+    def name(r):
+        return (off or {}).get(f"{r['year']} {r['name']}") or f"F1 {GP.get(r['name'], r['name'])}"
+
+    def days(r):
+        t = sorted(ts(v).date() for k, v in r["sessions"].items() if k in RELACE)
+        return t[0], t[-1]
+    nxt = [r for r in cal or [] if ts(r["gp"]) + dt.timedelta(hours=2) > now]
+    wk = dict(nxt[0], name=name(nxt[0]), a=days(nxt[0])[0], b=days(nxt[0])[1]) if nxt else None
+    after = f"{GP.get(nxt[1]['name'], nxt[1]['name'])}, {span(*days(nxt[1]))}" if len(nxt) > 1 else ""
+    done = st and cal and not [r for r in cal if r["year"] == st["year"] and ts(r["gp"]) > now]
+    motor_half(14, "f1", "Formule 1", wk, RELACE, after, res, GP.get(res["name"], res["name"]) if res else "",
+               (("Jezdci", st and st["drivers"]), ("Týmy", st and st["teams"])), "" if not st else f"konec {st['year']}" if done else f"po {st['round']}. závodě", now)
+
+
+def p_moto_half(cal, st, now, res):
+    day = dt.date.fromisoformat
+
+    def short(n):
+        n = re.sub(r"^Grand Prix (of |de |d')?(the )?", "", n)
+        return MGP.get(n, n)
+    nxt = [r for r in cal or [] if (ts(r["sessions"]["RAC"]) + dt.timedelta(hours=1) > now if "RAC" in r["sessions"] else day(r["to"]) >= now.date())]
+    wk = dict(nxt[0], a=day(nxt[0]["from"]), b=day(nxt[0]["to"])) if nxt else None
+    after = f"{short(nxt[1]['name'])}, {span(day(nxt[1]['from']), day(nxt[1]['to']))}" if len(nxt) > 1 else ""
+    past = [r for r in cal or [] if st and r["year"] == st["year"] and day(r["to"]) < now.date()]
+    left = [r for r in cal or [] if st and r["year"] == st["year"] and day(r["to"]) >= now.date()]
+    motor_half(414, "motogp", "MotoGP", wk, MOTO, after, res, short(res["name"]) if res else "",
+               (("Jezdci", st and st["riders"]), ("Týmy", st and st["teams"])), "" if not st else f"po {len(past)}. závodě" if left else f"konec {st['year']}", now)
+
+
+MGP = {"Thailand": "Thajsko", "Qatar": "Katar", "Brazil": "Brazílie", "Argentina": "Argentina", "United States": "USA", "Spain": "Španělsko",
+       "France": "Francie", "Italy": "Itálie", "Catalonia": "Katalánsko", "Netherlands": "Nizozemsko", "Germany": "Německo", "Czechia": "Česko",
+       "Great Britain": "Británie", "Aragon": "Aragonie", "San Marino": "San Marino", "Austria": "Rakousko", "Hungary": "Maďarsko", "Japan": "Japonsko",
+       "Indonesia": "Indonésie", "Australia": "Austrálie", "Malaysia": "Malajsie", "Portugal": "Portugalsko", "Valencia": "Valencie", "Finland": "Finsko"}
+
+
+def halves(now):
+    """Po MS v hokeji 2027 hokej z displeje zmizí a F1 s MotoGP dostanou každá půlku."""
+    return now >= dt.datetime.fromisoformat("2027-05-31T09:00").replace(tzinfo=TZ)
 
 
 TRIDY = {"GTDPRO": "GTD Pro", "GTD PRO": "GTD Pro"}
@@ -913,9 +1015,9 @@ def main():
     wx, wa = data.cached("pocasi", data.weather, 4)
     cal, _ = data.cached("f1_vikendy", data.f1_calendar, 4)
     off, _ = data.cached("f1_nazvy", data.f1_names, 24 * 60)
-    st, _ = data.cached("f1_top3", data.f1_standings, 4)
+    st, _ = data.cached("f1_top5", data.f1_standings, 4)
     mcal, _ = data.cached("motogp_vikendy", data.motogp_calendar, 6 * 60)
-    mst, _ = data.cached("motogp_top3", data.motogp_standings, 15)
+    mst, _ = data.cached("motogp_top5", data.motogp_standings, 15)
     ko, _ = data.cached("kometa", data.kometa, 4)
     ns, _ = data.cached("zpravy", data.news, 4)
     f1r, _ = data.cached("f1_vysledek", data.f1_result, 10)
@@ -946,6 +1048,7 @@ def main():
     for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now)), (p_news, (ns, now, al)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
+                    ((p_f1_half, (cal, off, st, now, f1r)), (p_moto_half, (mcal, mst, now, mgr))) if halves(now) and not day24 else
                     ((p_f1, (cal, off, st, now, f1r)), (p_moto, (mcal, mst, now, mgr)), hockey))):
         try:
             fn(*a)
@@ -954,7 +1057,7 @@ def main():
             if os.environ.get("DEBUG"):
                 raise
     d.rectangle([220, 130, W, 131], fill=0)
-    if dms:
+    if dms or halves(now) and not day24:
         d.rectangle([399, 132, 400, 417], fill=0)
     else:
         if not day24:
