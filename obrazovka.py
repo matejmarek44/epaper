@@ -165,16 +165,13 @@ def dny(n):
 
 
 # ---------- panely ----------
-def p_date(now, home=None, name=None):
+def p_date(now, home=None):
     d.rectangle([0, 0, 219, 131], fill=0)
     big = F(104, "Bold")
     w = T(14, 88, str(now.day), big, 1)
     x = 14 + w + 12
     T(x, 40, MES[now.month - 1], F(23, "SemiBold"), 1)
-    if name:                                     # svátek místo roku
-        T(x, 65, *shrink(name, 20, "Medium", 212 - x), 1)
-    else:
-        T(x, 66, str(now.year), F(23, "Medium"), 1)
+    T(x, 66, str(now.year), F(23, "Medium"), 1)
     T(x, 88, f"{now.isocalendar()[1]}. týden", F(17, "Medium"), 1)
     T(14, 120, DNY[now.weekday()], F(28, "Bold"), 1)
     if home is not None:
@@ -182,7 +179,7 @@ def p_date(now, home=None, name=None):
     T(208, 120, f"stav {hm(now)}", F(17, "Medium"), 1, "rs")
 
 
-def p_weather(w, now):
+def p_weather(w, now, days=None):
     if not w:
         return empty(240, 60, "Počasí teď není k dispozici.")
     hour = now.replace(minute=0, second=0, microsecond=0)
@@ -201,7 +198,8 @@ def p_weather(w, now):
     wind = f"vítr {round(c['wind'] * 3.6)} km/h"
     up, down = data.sun(now.date())
     sun = f"východ {hm(up)}, západ {hm(down)}"
-    nxt = w[1:9]
+    ahead = [x for x in days or [] if x["day"] > f"{now:%Y-%m-%d}"][:3]
+    nxt = w[1:6 if ahead else 9]              # 5 hodin a vedle 3 dny, bez denní předpovědi 8 hodin
     wet = any(h["rain"] >= .1 for h in nxt)
     if wet:                                   # nahoře se místo stáhne, dole vznikne graf srážek
         snow = sum(h["rain"] for h in nxt if "snow" in h["icon"])
@@ -215,9 +213,16 @@ def p_weather(w, now):
         T(236, 91, span, F(17))
         T(236, 108, wind, F(17, "Medium"))
         T(236, 125, sun, F(16, "Medium"))
-    if now.hour >= 18 and not wet and tomorrow(w, now):
-        return
-    x0, step = 414, 48
+    x0, step = 414, 42 if ahead else 48
+    for i, x in enumerate(ahead):
+        cx, t = 653 + i * 57, dt.date.fromisoformat(x["day"])
+        T(cx, 17, f"{DN[t.weekday()]} {t.day}.", F(16, "Bold"), a="ms")
+        icon(cx, 37, 32, x["icon"])
+        T(cx + 1, 71, *shrink(f"{round(x['max'])}°/{round(x['min'])}°".replace("-", "−"), 18, "Bold", 50), a="ms")
+        v = x["rain"]
+        T(cx, 88, "sucho" if v < .2 else f"sníh {mm(v)}" if x["snow"] > v / 2 else f"{mm(v)} mm", F(14, "Medium"), a="ms")
+    if ahead:
+        d.line([622, 8, 622, 90 if not wet else 126], fill=0)
     for i, h in enumerate(nxt):
         x = x0 + i * step + step // 2 - 8
         T(x, 17 if wet else 22, f"{ts(h['t']).hour}:00", F(16, "Medium"), a="ms")
@@ -228,31 +233,6 @@ def p_weather(w, now):
     else:
         for i, line in enumerate(wrap(forecast_talk(w, now), F(16, "Medium"), 376)[:2]):
             T(x0 + 2, 106 + i * 18, line, F(16, "Medium"))
-
-
-def tomorrow(w, now):
-    """Večer místo hodin zítřek: ráno, odpoledne, večer. Vrací False, když předpověď nestačí."""
-    day = now.date() + dt.timedelta(days=1)
-    hs = {ts(h["t"]).hour: h for h in w if ts(h["t"]).date() == day}
-    if not all(k in hs for k in (7, 14, 20)):
-        return False
-    for i, (k, s) in enumerate(((7, "zítra ráno"), (14, "odpoledne"), (20, "večer"))):
-        x = 414 + i * 128
-        T(x + 60, 22, s, F(18, "SemiBold"), a="ms")
-        icon(x + 32, 57, 44, hs[k]["icon"])
-        T(x + 62, 71, f"{round(hs[k]['temp'])}°".replace("-", "−"), F(38, "Bold"))
-        if i:
-            d.line([x - 2, 14, x - 2, 82], fill=0)
-    t, r = [h["temp"] for h in hs.values()], sum(h["rain"] for h in hs.values())
-    snow = sum(h["rain"] for h in hs.values() if "snow" in h["icon"])
-    s = f"Zítra {round(min(t))}° až {round(max(t))}°, ".replace("-", "−")
-    s += "beze srážek." if r < .2 else f"sníh asi {mm(snow)} cm." if snow > r / 2 else f"naprší {mm(r)} mm."
-    T(416, 106, s, F(18, "Bold"))
-    gust = round(max(h["wind"] for h in hs.values()) * 3.6)
-    late = next((h for k, h in sorted(hs.items()) if h["rain"] >= .1), None)
-    s = f"Srážky začnou kolem {ts(late['t']).hour}. hodiny." if late and ts(late["t"]).hour > 5 else "Počítejte s větrem." if gust >= 32 else f"Vítr do {gust} km/h."
-    T(416, 125, s, F(16, "Medium"))
-    return True
 
 
 def mm(v):
@@ -309,7 +289,7 @@ OBLOHA = {
 
 
 def forecast_talk(w, now):
-    nxt = w[1:9]
+    nxt = w[1:6]
 
     def sky(c):
         b = c.split("_")[0]
@@ -322,7 +302,7 @@ def forecast_talk(w, now):
     first = pool[(now.toordinal() * 4 + now.hour // 6) % len(pool)]        # mění se po 6 hodinách
     lo, hi = min(h["temp"] for h in nxt), max(h["temp"] for h in nxt)
     gust = round(max(h["wind"] for h in nxt) * 3.6)
-    later = next((h for h in w[9:24] if h["rain"] >= .1), None)
+    later = next((h for h in w[6:24] if h["rain"] >= .1), None)
     deg = lambda v: f"{round(v)} °C".replace("-", "−")
     if later:
         t = ts(later["t"])
@@ -371,7 +351,25 @@ def weekend(x, w, mark, name, r, names, now, a, b):
         T(x, top + (8 if len(lines) == 1 and top == 150 else 0) + i * lead, line, F(size, "Bold"))
     y0 = (180 if len(lines) == 1 else 186) if top == 150 else 187 + lead * (len(lines) - 1)
     T(x, y0, f"{r['round']}. závod, {span}" + (f", {dny(n)}" if n > 0 else ""), F(16 if top == 150 else 15, "Medium"))
+    if r.get("air"):                         # počasí na trati v čase závodu
+        a = f"{round(r['air']['temp'])}°, {'déšť' if r['air']['rain'] >= .3 else 'sucho'}".replace("-", "−")
+        used = d.textlength(f"{r['round']}. závod, {span}", font=F(15, "Medium"))
+        if used + 10 + d.textlength(a, font=F(15, "Bold")) <= w:
+            T(x + w, y0, a, F(15, "Bold"), a="rs")
     d.line([x, y0 + 6, x + w, y0 + 6], fill=0)
+    if r.get("grid"):                        # po kvalifikaci: čas závodu a startovní rošt
+        t = next(t for t, k in ses if k == "Závod")
+        d.rectangle([x, y0 + 9, x + w, y0 + 28], fill=0)
+        T(x + 5, y0 + 25, f"{DN[t.weekday()]} {hm(t)}  Závod", F(17, "Bold"), 1)
+        T(x + w - 5, y0 + 25, "rošt", F(15, "Medium"), 1, "rs")
+        n = 4 if y0 < 195 else 3
+        step = (292 - y0 - 30) / n
+        for i, g in enumerate(r["grid"][:n]):
+            y, q = round(y0 + 28 + step * (i + 1) - (step - 14) / 2 + 1), g["time"].replace(".", ",")
+            T(x + 18, y, f"{i + 1}.", F(17, "Bold"), a="rs")
+            T(x + w - 5, y, q, F(15, "Medium"), a="rs")
+            T(x + 25, y, *shrink(g["name"], 18, "Bold" if i == 0 else "SemiBold", w - 36 - d.textlength(q, font=F(15, "Medium"))))
+        return
     if not ses:
         return empty(x, y0 + 28, "Časy zatím nejsou vypsané.")
     while (292 - y0 - 8) / len(ses) < 13 and any(k.startswith("Trénink") for _, k in ses):
@@ -542,6 +540,7 @@ def p_f1(cal, off, st, now, res=None):
         r = nxt[0]
         t = sorted(ts(v).date() for k, v in r["sessions"].items() if k in RELACE)
         name = (off or {}).get(f"{r['year']} {r['name']}") or f"F1 {GP.get(r['name'], r['name'])}"
+        r = extras("f1", dict(r), r["gp"], r["sessions"].get("qualifying"), lambda: data.f1_grid(r["year"], r["round"]), now)
         weekend(14, 200, "f1", name, r, RELACE, now, t[0], t[-1])
     else:
         T(14, 160, "Formule 1", F(28, "Bold"))
@@ -561,7 +560,9 @@ def p_moto(cal, st, now, res=None):
     if new:
         podium(236, 220, "motogp", res["name"], res, now)
     elif nxt:
-        weekend(236, 220, "motogp", nxt[0]["name"], nxt[0], MOTO, now, day(nxt[0]["from"]), day(nxt[0]["to"]))
+        r = nxt[0]
+        r = extras("motogp", dict(r), r["sessions"].get("RAC"), r["sessions"].get("Q1"), lambda: data.motogp_grid(r["to"]), now)
+        weekend(236, 220, "motogp", r["name"], r, MOTO, now, day(nxt[0]["from"]), day(nxt[0]["to"]))
     else:
         T(236, 160, "MotoGP", F(28, "Bold"))
         empty(236, 208, "Program teď není k dispozici.")
@@ -591,26 +592,8 @@ def circuit(kind, key, x, y, w, h):
     return True
 
 
-def live_race(x, top, r):
-    """Během závodu celá půlka: kolo a prvních deset."""
-    xr = x + 372
-    d.line([x, top, xr, top], fill=0)
-    d.rectangle([x, top + 6, xr, top + 31], fill=0)
-    s = "Sprint" if r["sprint"] else "Závod"
-    s += ", konečné pořadí" if r["done"] else f" živě, kolo {r['lap']}" + (f" z {r['laps']}" if r["laps"] else "")
-    T(x + 186, top + 25, s, F(21, "Bold"), 1, "ms")
-    for i, p in enumerate(r["top"][:10]):
-        xx, y = x + (i // 5) * 194, top + 60 + (i % 5) * 35
-        gap = "mimo" if p["out"] else "" if i == 0 else "+" + p["gap"].lstrip("+").replace(".", ",")
-        T(xx + 26, y, f"{i + 1}.", F(22, "Bold"), a="rs")
-        T(xx + 178, y, gap, F(16, "Medium"), a="rs")
-        T(xx + 32, y, *shrink(p["name"], 23, "Bold" if i < 3 else "SemiBold", 140 - d.textlength(gap, font=F(16, "Medium"))))
-        if i % 5 < 4:
-            d.line([xx, y + 10, xx + 178, y + 10], fill=0)
-
-
 def extras(kind, wk, race, quali, grid, now):
-    """Rošt po kvalifikaci, počasí na trati (do 8 dnů) a u MotoGP živé pořadí."""
+    """Rošt po kvalifikaci, počasí na trati (do 8 dnů)."""
     if not wk or not race:
         return wk
     key = f"{wk['year']}_{wk['round']}"
@@ -618,9 +601,6 @@ def extras(kind, wk, race, quali, grid, now):
         wk["grid"] = data.cached(f"rost_{kind}_{key}", grid, 15)[0]
     if now < ts(race) < now + dt.timedelta(days=8) and all(wk.get("pos") or [None]):
         wk["air"] = data.cached(f"trat_{kind}_{key}", lambda: data.track_weather(*wk["pos"], race), 60)[0]
-    if kind == "motogp" and any(dt.timedelta(minutes=-5) < now - ts(wk["sessions"][k]) < dt.timedelta(minutes=75) for k in ("RAC", "SPR") if k in wk["sessions"]):
-        r, age = data.cached("motogp_zive", data.motogp_live, 1)
-        wk["live"] = r if r and age < 15 else None
     return wk
 
 
@@ -644,8 +624,6 @@ def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now)
         if wk.get("air"):
             wet = wk["air"]["rain"]
             T(full, top - 6, f"závod {round(wk['air']['temp'])}°, {'déšť' if wet >= .3 else 'sucho'}".replace("-", "−"), F(16, "Bold"), a="rs")
-        if wk.get("live"):
-            return live_race(x, top, wk["live"])
         ses = sorted((ts(t), names[k]) for k, t in wk["sessions"].items() if k in names)
         if not ses:
             empty(x, top + 25, "Časy zatím", "nejsou vypsané.")
@@ -947,7 +925,7 @@ def ms_hokej_now(ko, now):
     if not ko:
         return False
     today = f"{now:%Y-%m-%d}"
-    past = [g["date"] for g in ko if g["score"]]
+    past = [g["date"] for g in ko if g["date"] < today]
     return not any(not g["score"] and g["date"] >= today for g in ko) and bool(past) and (now.date() - dt.date.fromisoformat(past[-1])).days >= 10
 
 
@@ -1148,7 +1126,7 @@ def main():
         hockey = (p_ms_hokej, (cz, now))
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
-    for fn, a in ((p_date, (now, data.indoor(), data.cached(f"svatek_{now:%m-%d}", lambda: data.nameday(f"{now:%Y-%m-%d}"), 24 * 60)[0])), (p_weather, (wx, now)), (p_news, (ns, now, al)),
+    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_news, (ns, now, al)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
                     ((p_f1_half, (cal, off, st, now, f1r)), (p_moto_half, (mcal, mst, now, mgr))) if halves(now) and not day24 else

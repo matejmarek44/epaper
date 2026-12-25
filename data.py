@@ -67,6 +67,37 @@ def weather():
     return out
 
 
+def forecast_days():
+    """Příští dny: nejvyšší a nejnižší teplota, srážky a ikona poledne."""
+    rows = get(f"https://api.met.no/weatherapi/locationforecast/2.0/complete?lat={LAT}&lon={LON}").json()["properties"]["timeseries"]
+    days, end = {}, None
+    for r in rows:
+        t, p = dt.datetime.fromisoformat(r["time"]).astimezone(TZ), r["data"]
+        x = days.setdefault(f"{t:%Y-%m-%d}", {"temps": [], "rain": 0, "snow": 0, "icon": None, "n": 0})
+        x["temps"].append(p["instant"]["details"]["air_temperature"])
+        x["n"] += 1
+        h6 = p.get("next_6_hours")
+        if h6 and 11 <= t.hour <= 13 and not x["icon"]:
+            x["icon"] = h6["summary"]["symbol_code"]
+        if h6 and 6 <= t.hour <= 14:                 # maximum mezi řídkými body na vzdálenější dny
+            x["temps"] += [h6["details"][k] for k in ("air_temperature_max", "air_temperature_min") if k in h6["details"]]
+        if end and t < end:
+            continue
+        n = 1 if "next_1_hours" in p else 6
+        h = p.get(f"next_{n}_hours")
+        if h:                                        # srážky se počítají ke dni, do kterého padne půlka úseku
+            y = days.setdefault(f"{t + dt.timedelta(hours=n / 2):%Y-%m-%d}", {"temps": [], "rain": 0, "snow": 0, "icon": None, "n": 0})
+            mm = h["details"].get("precipitation_amount", 0)
+            y["rain"] += mm
+            y["snow"] += mm if "snow" in h["summary"]["symbol_code"] else 0
+            end = t + dt.timedelta(hours=n)
+    out = [{"day": k, "max": max(v["temps"]), "min": min(v["temps"]), "rain": v["rain"], "snow": v["snow"], "icon": v["icon"]}
+           for k, v in sorted(days.items()) if v["icon"] and v["n"] >= 4]
+    if len(out) < 3:
+        raise ValueError("předpověď na další dny chybí")
+    return out
+
+
 # ---------- F1 ----------
 def f1_calendar():
     y = dt.datetime.now(TZ).year
@@ -225,12 +256,18 @@ def motogp_result():
     raise ValueError("žádný výsledek")
 
 
-# ---------- startovní rošt, živý závod MotoGP a počasí na trati ----------
+# ---------- startovní rošt a počasí na trati ----------
 def f1_grid(year, rnd):
     r = get(f"https://api.jolpi.ca/ergast/f1/{year}/{rnd}/qualifying.json?limit=5").json()["MRData"]["RaceTable"]["Races"]
     if not r:
         raise ValueError("kvalifikace ještě není")
     return [{"name": q["Driver"]["familyName"], "time": q.get("Q3") or q.get("Q2") or q.get("Q1") or ""} for q in r[0]["QualifyingResults"][:5]]
+
+
+def surnames(full):
+    """Příjmení, u stejných (Marc a Alex Marquez) i s iniciálou."""
+    last = [n.split(" ", 1)[-1] for n in full]
+    return [f"{n[0]}. {s}" if last.count(s) > 1 else s for n, s in zip(full, last)]
 
 
 def motogp_grid(day):
@@ -242,21 +279,8 @@ def motogp_grid(day):
     q2 = next(s for s in get(f"{MOTOGP}/v1/results/sessions?eventUuid={ev['id']}&categoryUuid={cat}").json()
               if s["type"] == "Q" and s["number"] == 2 and s["status"] == "FINISHED")
     rows = get(f"{MOTOGP}/v1/results/session/{q2['id']}/classification").json()["classification"]
-    return [{"name": r["rider"]["full_name"].split(" ", 1)[-1], "time": (r.get("best_lap") or {}).get("time", "").lstrip("0")} for r in rows[:5]]
-
-
-def parse_motogp_live(j):
-    h = j["head"]
-    if h.get("category") != "MotoGP" or h.get("session_shortname") not in ("RAC", "SPR"):
-        raise ValueError("závod MotoGP teď nejede")
-    rows = sorted(j["rider"].values(), key=lambda r: r["order"])
-    lap = max((r.get("last_lap") or 0 for r in rows), default=0)
-    return {"sprint": h["session_shortname"] == "SPR", "done": h.get("session_status_id") == "F", "laps": h.get("num_laps") or 0, "lap": lap,
-            "top": [{"name": r["rider_surname"].title(), "gap": r["gap_first"], "out": r.get("status_name") not in ("CL", None)} for r in rows[:10]]}
-
-
-def motogp_live():
-    return parse_motogp_live(get(f"{MOTOGP}/v1/timing-gateway/livetiming-lite").json())
+    names = surnames([r["rider"]["full_name"] for r in rows[:5]])
+    return [{"name": n, "time": (r.get("best_lap") or {}).get("time", "").lstrip("0")} for n, r in zip(names, rows)]
 
 
 def track_weather(lat, lon, when):
@@ -268,10 +292,6 @@ def track_weather(lat, lon, when):
     if not h or abs((dt.datetime.fromisoformat(p["time"]) - t0).total_seconds()) > 4 * 3600:
         raise ValueError("předpověď ještě není")
     return {"temp": p["data"]["instant"]["details"]["air_temperature"], "rain": h["details"].get("precipitation_amount", 0)}
-
-
-def nameday(day):
-    return get(f"https://svatkyapi.cz/api/day/{day}").json()["name"]
 
 
 # ---------- výstrahy ČHMÚ ----------
