@@ -406,7 +406,7 @@ def p_darts(all_ms, day, ms, now):
     done = any(m["score"] for m in ms)
     sets = {m.get("sets") for m in ms} - {None}
     T(x + w, 170, "po stranách průměr na 3 šipky" if any(m.get("avg") for m in ms) else
-      f"hraje se na {sets.pop()} vítězné sety" if len(sets) == 1 and max(sets) < 5 else "", F(14, "Medium"), a="rs")
+      (f"na {sets.pop()} vítězné sety, " if len(sets) == 1 and max(sets) < 5 else "") + "% = šance na výhru", F(14, "Medium"), a="rs")
     d.line([x, 176, x + w, 176], fill=0)
     step = min(24, 146 / max(1, len(ms)))
     size = 18 if step >= 20 else 16
@@ -420,9 +420,10 @@ def p_darts(all_ms, day, ms, now):
             T(cx, y, "soupeři zatím neznámí", F(size, "Medium"), a="ms")
             continue
         sc, av = m["score"], m.get("avg")
+        ch = data.chance_darts(m.get("r1"), m.get("r2")) if m["p1"] and m["p2"] and not sc else None
         T(cx, y, f"{sc[0]}:{sc[1]}" if sc else "–", F(size + 1, "Bold"), a="ms")
         for k, name, c, sgn in ((0, m["p1"], m.get("c1"), -1), (1, m["p2"], m.get("c2"), 1)):
-            side = f"{av[k]:.1f}".replace(".", ",") if av else c or ""
+            side = f"{av[k]:.1f}".replace(".", ",") if av else " ".join(z for z in (c, f"{ch if k == 0 else 100 - ch} %" if ch is not None else "") if z)
             edge = x + 52 if sgn < 0 else x + w
             T(edge, y, side, F(13, "Medium"), a="ls" if sgn < 0 else "rs")
             room = (w - 52) // 2 - 20 - (d.textlength(side, font=F(13, "Medium")) + 5 if side else 0)
@@ -666,13 +667,18 @@ def p_kometa_wide(gs, tab, now):
     d.line([x, 243, xr, 243], fill=0)
     nxt = [g for g in gs if not g["score"] and g["date"] >= f"{now:%Y-%m-%d}"]
     T(x, 262, "Další zápasy", F(18, "Bold"))
+    if nxt and tab:
+        T(637, 262, "šance", F(14, "Medium"), a="rs")
     if not nxt:
         empty(x, 286, "zatím nejsou vypsané")
     for i, g in enumerate(nxt[:6]):
         y, gd, w = 285 + i * 25, dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
         T(x, y, rel(gd, now.date()), F(17, "Bold" if i == 0 else "Medium"))
         T(x + 107, y, g["time"] or "?", F(17, "Bold" if i == 0 else "Medium"), a="rs")
-        T(x + 115, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]) + ("" if g["home"] else " (v)"), 18, w, 106))
+        T(x + 115, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]) + ("" if g["home"] else " (v)"), 18, w, 74 if tab else 106))
+        ch = data.chance_kometa(tab, V_TABULCE.get(g["opp_short"]), g["home"])
+        if ch is not None:
+            T(637, y, f"{ch} %", F(16, "Medium"), a="rs")
     xt = 652
     d.line([xt - 10, 250, xt - 10, 412], fill=0)
     T(xt, 262, "Tabulka", F(18, "Bold"))
@@ -689,10 +695,78 @@ def p_kometa_wide(gs, tab, now):
         T(xr - 3, y, str(t["pts"]), F(17, "Bold"), int(me), "rs")
 
 
+V_TABULCE = {"LIT": "Litvínov", "TRI": "Třinec", "HRK": "Hradec Králové", "OLO": "Olomouc", "PCE": "Pardubice", "MBL": "Mladá Boleslav",
+             "CEB": "Č.Budějovice", "SPA": "Sparta", "PLZ": "Plzeň", "KLA": "Kladno", "LIB": "Liberec", "KVA": "Karlovy Vary", "VIT": "Vítkovice"}
 TABULKA = {"Č.Budějovice": "Budějovice", "Hradec Králové": "Hradec", "Karlovy Vary": "K. Vary", "Mladá Boleslav": "Boleslav"}
 
 
-def p_kometa(gs, now):
+def ms_hokej_now(ko, now):
+    """MS v hokeji nastoupí, když Kometa dohrála sezonu, a zmizí ráno po finále."""
+    end = dt.date.fromisoformat(data.MS_HOKEJ["konec"])
+    if not dt.date(end.year, 3, 1) <= now.date() <= end + dt.timedelta(days=1) or now.date() > end and now.hour >= 9:
+        return False
+    if now.date() >= dt.date(end.year, 5, 5):        # extraliga v tu dobu už vždycky končí
+        return True
+    if not ko:
+        return False
+    today = f"{now:%Y-%m-%d}"
+    past = [g["date"] for g in ko if g["score"]]
+    return not any(not g["score"] and g["date"] >= today for g in ko) and bool(past) and (now.date() - dt.date.fromisoformat(past[-1])).days >= 10
+
+
+def p_ms_hokej(gs, now):
+    x, xr = 488, 786
+    T(x, 163, "MS v hokeji", F(30, "Bold"))
+    if not gs:
+        return empty(x, 200, "Zápasy nejsou k dispozici.")
+    cz = [g for g in gs if "CZE" in g["codes"]]
+    group = [g for g in gs if g["t"][:10] <= data.MS_HOKEJ["konec_skupiny"]]
+    tab = {}
+    for g in group:
+        for k in (0, 1):
+            r = tab.setdefault(g["codes"][k], [0, 0, 0])
+            if g["score"]:
+                a, b = g["score"][k], g["score"][1 - k]
+                r[0] += (2 if g["extra"] else 3) if a > b else int(g["extra"])
+                r[1] += a - b
+                r[2] += a
+    sub = "Česko, " + data.MS_HOKEJ["misto"]
+    if any(g["score"] for g in cz) and "CZE" in tab:
+        order = sorted(tab, key=lambda c: tab[c], reverse=True)
+        sub = f"Česko je {order.index('CZE') + 1}. ve skupině, {tab['CZE'][0]} b."
+    T(x, 184, *shrink(sub, 18, "SemiBold", 298))
+
+    def side(g):
+        k = g["codes"].index("CZE")
+        return k, g["names"][1 - k], g["codes"][1 - k]
+    past, nxt = [g for g in cz if g["score"]], [g for g in cz if not g["score"] and ts(g["t"]) > now - dt.timedelta(hours=4)]
+    if nxt and ts(nxt[0]["t"]) <= now:
+        s = f"právě se hraje: {side(nxt[0])[1]}"
+    elif nxt and (not past or ts(nxt[0]["t"]).date() == now.date()):
+        s = f"{'další' if past else 'první'} zápas {rel(ts(nxt[0]['t']).date(), now.date())}" if ts(nxt[0]["t"]).date() == now.date() else \
+            f"první zápas {dny((ts(nxt[0]['t']).date() - now.date()).days)}"
+    elif past:
+        g = past[-1]
+        k, n, _ = side(g)
+        s = f"{'výhra' if g['score'][k] > g['score'][1 - k] else 'prohra'} {g['score'][k]}:{g['score'][1 - k]}, {n}"
+    else:
+        s = "výsledky zatím nejsou"
+    d.rectangle([x, 194, xr, 223], fill=0)
+    T((x + xr) // 2, 216, *shrink(s, 21, "Bold", 284), 1, "ms")
+    if nxt:
+        T(xr, 239, "šance na výhru", F(14, "Medium"), a="rs")
+    for i, g in enumerate(cz[-7:]):
+        y, t, (k, n, code) = 262 + i * 24, ts(g["t"]), side(g)
+        first = bool(nxt) and g is nxt[0]
+        T(x, y, f"{DN[t.weekday()]} {t.day}. {t.month}.", F(18, "Bold" if first else "Medium"))
+        T(x + 118, y, f"{g['score'][k]}:{g['score'][1 - k]}" if g["score"] else hm(t), F(19, "Bold"), a="rs")
+        T(x + 130, y, *shrink(n, 20, "Bold" if first else "SemiBold", 108))
+        ch = data.chance_ms("CZE", code)
+        end = "" if g["score"] is None else ("výhra" if g["score"][k] > g["score"][1 - k] else "prohra")
+        T(xr, y, end or (f"{ch} %" if ch is not None and g in nxt else ""), F(17, "Medium"), a="rs")
+
+
+def p_kometa(gs, now, tab=None):
     x, xr = 488, 786
     big = logo("kometa", x, 188, 150, 92, "lm")      # znak s nápisem nahrazuje nadpis
     if not big:
@@ -727,12 +801,15 @@ def p_kometa(gs, now):
     nxt = [g for g in gs if not g["score"] and g["date"] >= f"{now:%Y-%m-%d}"]
     if not nxt:
         return empty(x, 270 if big else 300, "Další zápasy zatím nejsou vypsané.")
+    if tab:
+        T(xr, 250, "šance na výhru", F(14, "Medium"), a="rs")
     for i, g in enumerate(nxt[:6 if big else 5]):
-        y, gd, w = (263 + i * 29 if big else 294 + i * 28), dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
+        y, gd, w = (270 + i * 28 if big else 294 + i * 28), dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
         T(x, y, dny((gd - now.date()).days), F(20, "Bold" if i == 0 else "Medium"))
         T(x + 131, y, g["time"] or "?", F(20, "Bold" if i == 0 else "Medium"), a="rs")
-        T(x + 142, y, fit(KRATCE.get(g["opp_short"], g["opp"]), F(22, w), 114), F(22, w))
-        T(xr, y, "doma" if g["home"] else "venku", F(16, "Medium"), a="rs")
+        T(x + 142, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]), 22, w, 84 if tab else 114))
+        ch = data.chance_kometa(tab, V_TABULCE.get(g["opp_short"]), g["home"])
+        T(xr, y, ("doma" if g["home"] else "venku") + (f" {ch} %" if ch is not None else ""), F(16, "Medium"), a="rs")
 
 
 def p_news(ns, now):
@@ -776,14 +853,17 @@ def main():
     ns, _ = data.cached("zpravy", data.news, 4)
     ms, _ = data.darts()
     dday, dms = darts_day(ms, now)
-    tab, _ = data.cached("tabulka", data.kometa_table, 4) if dms else (None, None)
+    tab, _ = data.cached("tabulka", data.kometa_table, 4)
+    hockey = (p_kometa, (ko, now, tab))
+    if not dms and ms_hokej_now(ko, now):
+        hockey = (p_ms_hokej, (data.cached("ms_hokej", data.ms_hokej, 4)[0], now))
     pl = data.premier(now.date())
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
     for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now)), (p_news, (ns, now)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
-                    ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), (p_kometa, (ko, now))) if day24 else
-                    ((p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, pl, now)), (p_kometa, (ko, now))))):
+                    ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
+                    ((p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, pl, now)), hockey))):
         try:
             fn(*a)
         except Exception as e:       # jeden rozbitý panel nesmí shodit celý displej

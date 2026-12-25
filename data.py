@@ -255,11 +255,16 @@ def parse_darts(page):
     def country(p):
         return (j["players"].get(p) or [None, ""])[1]
 
+    def rank(p):                                 # pořadí ve světovém žebříčku PDC, nižší hráči ho nemají
+        v = j["players"].get(p) or []
+        return v[2] if len(v) > 2 else None
+
     out = []
     for mid, m in sorted(j["matches"].items(), key=lambda kv: kv[1]["o"]):
         g = {"t": dt.datetime.fromisoformat(m["s"]).replace(tzinfo=tz).isoformat(), "round": m["r"],
              "p1": name(m["p1"]), "p2": name(m["p2"]), "score": None,
-             "c1": country(m["p1"]), "c2": country(m["p2"]), "sets": m.get("w"), "avg": None}
+             "c1": country(m["p1"]), "c2": country(m["p2"]), "sets": m.get("w"), "avg": None,
+             "r1": rank(m["p1"]), "r2": rank(m["p2"])}
         if m["st"] == "completed":
             a = page.find(f'data-live-match="{mid}"')
             block = page[a:page.find("</article>", a)] if a >= 0 else ""
@@ -279,12 +284,65 @@ def darts():
     """Ptá se často jen tehdy, když se čeká na výsledek, jinak jednou za 6 hodin."""
     now, wait = dt.datetime.now(TZ), 6 * 60
     try:
-        old = json.loads((CACHE / "sipky2.json").read_text(encoding="utf-8"))["d"]
+        old = json.loads((CACHE / "sipky3.json").read_text(encoding="utf-8"))["d"]
         if any(not g["score"] and dt.timedelta(0) < now - dt.datetime.fromisoformat(g["t"]) < dt.timedelta(days=2) for g in old):
             wait = 4
     except (OSError, ValueError, KeyError):
         pass
-    return cached("sipky2", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
+    return cached("sipky3", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
+
+
+# ---------- MS v hokeji ----------
+MS_HOKEJ = {                                   # na další ročník přepsat tenhle blok (body = žebříček IIHF)
+    "url": "https://www.hokej.cz/reprezentace/zapasy/mistrovstvi-sveta-v-hokeji/15",
+    "misto": "skupina B, Düsseldorf", "konec": "2027-05-30", "konec_skupiny": "2027-05-25",
+    "body": {"SUI": 5335, "CAN": 5305, "USA": 5305, "FIN": 5240, "SWE": 5100, "CZE": 5090, "GER": 4910, "SVK": 4900, "LAT": 4845,
+             "DEN": 4760, "NOR": 4755, "AUT": 4555, "SLO": 4375, "KAZ": 4370, "HUN": 4275, "UKR": 3995}}
+
+
+def parse_ms_hokej(page):
+    out = []
+    for b in page.split('class="body-match"')[1:]:
+        names = [html.unescape(x).strip() for x in re.findall(r'class="shortName">([^<]*)<', b)]
+        codes = [x.strip() for x in re.findall(r"<h3>([^<]*)</h3>", b)]
+        t = re.search(r"(\d+)\. (\d+)\. (\d{4})(?:\D{1,12}?(\d{1,2}):(\d{2}))?", b)
+        sc = re.findall(r'class="match-score([^"]*)">\s*(\d+)\s*<', b)
+        if len(names) < 2 or len(codes) < 2 or not t:
+            continue
+        when = dt.datetime(int(t[3]), int(t[2]), int(t[1]), int(t[4] or 0), int(t[5] or 0), tzinfo=TZ)
+        # teprve se slovem Konec / Po prodloužení / Po nájezdech je skóre konečné
+        end = re.search(r"Konec|Po prodloužení|Po nájezdech", b)
+        out.append({"t": when.isoformat(), "names": names[:2], "codes": codes[:2], "extra": bool(end) and end[0] != "Konec",
+                    "score": [int(s[1]) for s in sc[:2]] if end and len(sc) >= 2 and "future" not in sc[0][0] else None})
+    if not out:
+        raise ValueError("zápasy MS se nepřečetly")
+    return sorted(out, key=lambda g: g["t"])
+
+
+def ms_hokej():
+    return parse_ms_hokej(get(MS_HOKEJ["url"]).content.decode("utf-8", "replace"))
+
+
+# ---------- odhad šance na výhru v % ----------
+def chance_darts(r1, r2):
+    """Podle žebříčku PDC. Síla 0,55 je vyladěná na 96 zápasech prvních dvou kol MS 2027."""
+    a, b = (r or 150 for r in (r1, r2))
+    return round(100 / (1 + (a / b) ** .55))
+
+
+def chance_kometa(tab, name, home):
+    """Podle bodů v tabulce extraligy a výhody domácího ledu."""
+    s = {t["name"]: (t["pts"] + 15) / (3 * t["gp"] + 30) for t in tab or []}
+    if name not in s or "Kometa" not in s:
+        return None
+    x = sum(k * math.log(s[n] / (1 - s[n])) for k, n in ((1, "Kometa"), (-1, name))) + (.2 if home else -.2)
+    return round(100 / (1 + math.exp(-x)))
+
+
+def chance_ms(a, b):
+    """Podle bodů žebříčku IIHF, rozdíl 550 bodů = asi 85 %."""
+    p = MS_HOKEJ["body"]
+    return round(100 / (1 + math.exp(-.0031 * (p[a] - p[b])))) if a in p and b in p else None
 
 
 # ---------- Premier League v šipkách ----------
