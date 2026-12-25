@@ -261,7 +261,7 @@ def parse_darts(page):
 
     out = []
     for mid, m in sorted(j["matches"].items(), key=lambda kv: kv[1]["o"]):
-        g = {"t": dt.datetime.fromisoformat(m["s"]).replace(tzinfo=tz).isoformat(), "round": m["r"],
+        g = {"id": mid, "t": dt.datetime.fromisoformat(m["s"]).replace(tzinfo=tz).isoformat(), "round": m["r"],
              "p1": name(m["p1"]), "p2": name(m["p2"]), "score": None,
              "c1": country(m["p1"]), "c2": country(m["p2"]), "sets": m.get("w"), "avg": None,
              "r1": rank(m["p1"]), "r2": rank(m["p2"])}
@@ -284,12 +284,12 @@ def darts():
     """Ptá se často jen tehdy, když se čeká na výsledek, jinak jednou za 6 hodin."""
     now, wait = dt.datetime.now(TZ), 6 * 60
     try:
-        old = json.loads((CACHE / "sipky3.json").read_text(encoding="utf-8"))["d"]
+        old = json.loads((CACHE / "sipky4.json").read_text(encoding="utf-8"))["d"]
         if any(not g["score"] and dt.timedelta(0) < now - dt.datetime.fromisoformat(g["t"]) < dt.timedelta(days=2) for g in old):
             wait = 4
     except (OSError, ValueError, KeyError):
         pass
-    return cached("sipky3", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
+    return cached("sipky4", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
 
 
 # ---------- MS v hokeji ----------
@@ -343,6 +343,233 @@ def chance_ms(a, b):
     """Podle bodů žebříčku IIHF, rozdíl 550 bodů = asi 85 %."""
     p = MS_HOKEJ["body"]
     return round(100 / (1 + math.exp(-.0031 * (p[a] - p[b])))) if a in p and b in p else None
+
+
+# ---------- živý přepočet šancí ----------
+ELH = {                                        # na další sezonu přepsat rok, číslo soutěže a výchozí sílu týmů
+    "sezona": 2026, "url": "https://www.hokej.cz/tipsport-extraliga/zapasy?matchList-filter-season=2026&matchList-filter-competition=7562&matchList-filter-round=0",
+    "start": {"PCE": 78, "SPA": 56, "LIB": 39, "PLZ": 32, "TRI": 26, "MHK": 20, "KVA": 17, "KOM": -2, "KLA": -14, "CEB": -26,
+              "VIT": -42, "MBL": -44, "OLO": -53, "LIT": -86}}
+KOD = {"HRK": "MHK"}                            # web Komety a hokej.cz mají pro Hradec jinou zkratku
+CHYBI = .12                                    # o kolik (v logitech) sníží šanci každý chybějící stálý hráč
+
+
+def sig(x):
+    return 1 / (1 + math.exp(-x))
+
+
+def logit(p):
+    p = min(.99, max(.01, p))
+    return math.log(p / (1 - p))
+
+
+def percent(p):
+    return min(99, max(1, round(100 * p)))
+
+
+def elo(games, start):
+    """Síla týmů po každém zápase, větší výhra váží víc. Konstanty jsou vyladěné na sezonách 2024/25 až 2026/27."""
+    e = dict(start)
+    for g in games:
+        if g["score"]:
+            (a, b), (x, y) = g["codes"], g["score"]
+            q = 1 / (1 + 10 ** (-(e.get(a, 0) - e.get(b, 0) + 60) / 400))
+            r = (.6 if g["extra"] else 1) if x > y else (.4 if g["extra"] else 0)
+            z = 12 * math.log(abs(x - y) + 1) / math.log(3) * (r - q)
+            e[a], e[b] = e.get(a, 0) + z, e.get(b, 0) - z
+    return e
+
+
+def extraliga():
+    gs = parse_ms_hokej(get(ELH["url"]).content.decode("utf-8", "replace"))
+    return {"elo": elo(gs, ELH["start"]), "days": {c: [g["t"][:10] for g in gs if c in g["codes"] and g["score"]][-10:] for c in ELH["start"]}}
+
+
+def scoreboard(day, root=""):
+    out = []
+    for lg in get(f"https://json.esports.cz/hokejcz/scoreboard/{root}{day}.json").json().values():
+        for m in lg["matches"]:
+            out.append({"id": m["onlajny_id"], "codes": [m["home"]["shortcut"], m["visitor"]["shortcut"]], "league": lg["league_name"],
+                        "score": [int(m["score_home"] or 0), int(m["score_visitor"] or 0)], "alias": str(m["match_actual_time_alias"]),
+                        "phase": m["match_actual_time_name"], "status": m["match_status"]})
+    return out
+
+
+def boards(day):
+    """Dnešní zápasy z obou přehledů hokej.cz (domácí a zahraniční)."""
+    out = []
+    for root in ("", "onlajny/"):
+        try:
+            out += scoreboard(day, root)
+        except (requests.RequestException, ValueError, AttributeError):
+            pass
+    if not out:
+        raise ValueError("přehled zápasů je prázdný")
+    return out
+
+
+def roster(mid):
+    j = get(f"https://s3-eu-west-1.amazonaws.com/data.onlajny.com/hockey/roster/{ELH['sezona']}/{mid}.json").json()
+    if not j.get("hasRoster"):
+        raise ValueError("sestava ještě není")
+    return {s: [p["id"] for k, p in j["rosters"][s].items() if k not in ("101", "102")] for s in ("home", "guest")}   # bez brankářů
+
+
+def regulars(codes, days):
+    """Stálí hráči: kdo nastoupil aspoň v 70 % posledních zápasů svého týmu."""
+    out = {}
+    for c in codes:
+        seen = []
+        for day in days.get(c, []):
+            try:
+                m = next(m for m in scoreboard(day) if c in m["codes"] and "extraliga" in m["league"].lower())
+                seen.append(roster(m["id"])["home" if m["codes"][0] == c else "guest"])
+            except (requests.RequestException, StopIteration, ValueError, KeyError, AttributeError):
+                continue
+        every = [p for s in seen for p in s]
+        out[c] = [p for p in set(every) if every.count(p) >= .7 * len(seen)] if len(seen) >= 5 else None
+    return out
+
+
+def hockey_live(p, lead, left):
+    """Šance na výhru za stavu lead, když zbývá část left zápasu. Góly padají náhodně, v průměru 5,3 na zápas."""
+    def win(share, lead, left):
+        a, b = 5.3 * share * left, 5.3 * (1 - share) * left
+        pa, pb = ([math.exp(-m) * m ** k / math.factorial(k) for k in range(25)] for m in (a, b))
+        s = [(i - j + lead, x * y) for i, x in enumerate(pa) for j, y in enumerate(pb)]
+        return sum(x for dd, x in s if dd > 0) + (.5 + (share - .5) / 2) * sum(x for dd, x in s if dd == 0)
+    lo, hi = .1, .9
+    for _ in range(30):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if win(mid, 0, 1) < p else (lo, mid)
+    return win(lo, lead, left)
+
+
+def hockey_left(m, start, now):
+    """Jaká část zápasu zbývá: podle třetiny a času od začátku (třetina trvá asi 38 minut, přestávka 17)."""
+    real = max(0, (now - start).total_seconds() / 60)
+    n = re.search(r"[123]", m["alias"]) or re.search(r"[123]", m["phase"])
+    k = int(n[0]) if n else min(3, int(real // 55) + 1)
+    if "prodl" in m["phase"] or "náj" in m["phase"]:
+        return 0
+    if "přest" in m["phase"]:
+        return 1 - k / 3
+    return 1 - (k - 1 + min(.97, max(0, real - (k - 1) * 55) / 38)) / 3
+
+
+def apply_board(g, us, m, base, start, now):
+    """Doplní k zápasu živý stav, nebo konečný výsledek dřív, než ho má web klubu. base = šance před zápasem."""
+    g["ch"] = percent(base)
+    if m and m["status"] == "live":
+        g["live"] = m["score"]
+        lead = m["score"][us] - m["score"][1 - us]
+        g["ch"] = percent(hockey_live(base, lead, hockey_left(m, start, now)))
+    elif m and m["status"] == "po zápase" and not g["score"]:
+        g["score"] = m["score"]
+
+
+def live_kometa(gs, tab, now):
+    ex, _ = cached("extraliga", extraliga, 60)
+    today = f"{now:%Y-%m-%d}"
+    for g in gs or []:
+        if g["score"] or g["date"] < today:
+            continue
+        opp = KOD.get(g["opp_short"], g["opp_short"])
+        if not ex or opp not in ex["elo"]:
+            continue                                # zůstane záložní odhad podle tabulky
+        x = (ex["elo"]["KOM"] - ex["elo"][opp] + (60 if g["home"] else -60)) * math.log(10) / 400
+        if g["date"] != today or not g["time"]:
+            g["ch"] = percent(sig(x))
+            continue
+        start = dt.datetime.fromisoformat(f"{today}T{g['time']:0>5}").replace(tzinfo=TZ)
+        if now < start - dt.timedelta(hours=3):
+            g["ch"] = percent(sig(x))
+            continue
+        board, _ = cached("hokej_" + today, lambda: boards(today), 1)
+        m = next((m for m in board or [] if set(m["codes"]) == {"KOM", opp}), None)
+        if m:
+            reg, _ = cached("stali_" + today, lambda: regulars(["KOM", opp], ex["days"]), 24 * 60)
+            line, _ = cached("sestava_" + str(m["id"]), lambda: roster(m["id"]), 10)
+            if line and reg and reg.get("KOM") and reg.get(opp):
+                sides = dict(zip(m["codes"], (line["home"], line["guest"])))
+                miss = {c: len(set(reg[c]) - set(sides[c])) for c in sides}
+                print(f"[sestava] chybí stálých hráčů: {miss}")
+                x += CHYBI * max(-5, min(5, miss[opp] - miss["KOM"]))
+        apply_board(g, 0 if g["home"] else 1, m, sig(x), start, now)
+        if g["score"] and not m["codes"][0] == ("KOM" if g["home"] else opp):
+            g["score"].reverse()
+        if g["score"] and m["alias"] in ("KP", "KN", "KS"):
+            g["extra"] = "pp" if m["alias"] == "KP" else "sn"
+
+
+def live_ms(gs, now):
+    """Reprezentace: žebříček IIHF, forma na tomhle turnaji a živý stav."""
+    p = dict(MS_HOKEJ["body"])
+    today = f"{now:%Y-%m-%d}"
+    for g in gs or []:
+        a, b = g["codes"]
+        if not (a in p and b in p):
+            continue
+        start = dt.datetime.fromisoformat(g["t"])
+        if "CZE" in (a, b) and not g["score"]:
+            us = g["codes"].index("CZE")
+            base, m = sig(.0031 * (p["CZE"] - p[g["codes"][1 - us]])), None
+            if g["t"][:10] == today and now >= start:
+                board, _ = cached("hokej_" + today, lambda: boards(today), 1)
+                m = next((m for m in board or [] if m["codes"] == [a, b]), None)
+            apply_board(g, us, m, base, start, now)
+            if g["score"] and m["alias"] != "K":
+                g["extra"] = True
+        if g["score"]:
+            x, y = g["score"]
+            z = 45 * math.log(abs(x - y) + 1) / math.log(3) * ((x > y) - sig(.0031 * (p[a] - p[b])))
+            p[a], p[b] = p[a] + z, p[b] - z
+
+
+def race(p, need_a, need_b):
+    """Šance vyhrát need_a dílů dřív než soupeř need_b, když jeden díl vyjde s šancí p."""
+    return sum(math.comb(need_a + k - 1, k) * p ** need_a * (1 - p) ** k for k in range(need_b)) if need_a > 0 else 1
+
+
+def unrace(target, n):
+    lo, hi = .01, .99
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if race(mid, n, n) < target else (lo, mid)
+    return lo
+
+
+def darts_live(p, w, sets, legs):
+    s = unrace(p, w)
+    leg = unrace(s, 3)
+    now_set = race(leg, max(0, 3 - legs[0]), max(0, 3 - legs[1])) if legs[1] < 3 else 0
+    a, b = w - sets[0], w - sets[1]
+    return now_set * race(s, a - 1, b) + (1 - now_set) * (race(s, a, b - 1) if b > 1 else 0)
+
+
+def live_darts(ms, now):
+    todo = [g for g in ms or [] if not g["score"] and g["p1"] and g["p2"]]
+    for g in todo:
+        g["ch"] = chance_darts(g.get("r1"), g.get("r2"))
+    if not any(-15 < (now - dt.datetime.fromisoformat(g["t"])).total_seconds() / 60 < 8 * 60 for g in todo):
+        return
+    j, _ = cached("sipky_zive", lambda: get("https://live.darts-championship.com/live.json").json(), 1)
+    for g in todo:
+        m = ((j or {}).get("matches") or {}).get(g.get("id"))
+        if not m or m.get("status") not in ("live", "completed"):
+            continue
+        done = [(z["player1WonLegs"], z["player2WonLegs"]) for z in m.get("sets") or []]
+        sets = [sum(a >= 3 and a > b for a, b in done), sum(b >= 3 and b > a for a, b in done)]
+        if m["status"] == "completed":
+            if max(sets) == g["sets"]:
+                g["score"] = sets
+                st = m.get("stats") or {}
+                av = [(st.get(k) or {}).get("threeDartAverage") for k in ("player1", "player2")]
+                g["avg"] = av if all(av) else None
+        elif max(sets) < g["sets"]:
+            leg = m.get("liveLeg") or {}
+            g["live"] = sets
+            g["ch"] = percent(darts_live(g["ch"] / 100, g["sets"], sets, [min(2, leg.get(k) or 0) for k in ("player1Legs", "player2Legs")]))
 
 
 # ---------- Premier League v šipkách ----------

@@ -24,7 +24,11 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 - Pořadí Daytony je z veřejné časomíry Al Kamel. Není to oficiálně popsané rozhraní, takže se může změnit. Když neodpovídá, zůstane poslední pořadí s časem.
 - Teplota doma je z čidla displeje. Na GitHubu v Settings → Secrets and variables → Actions musí být secret `EXPORT_KEY` s exportním klíčem ze zivyobraz.eu → Hodnoty. Bez něj se teplota jen neukáže.
 - MS v hokeji (jen Česko) se ukáže místo Komety, jakmile Kometa dohraje sezonu (10 dní bez dalšího vypsaného zápasu, nejpozději 5. května). Zmizí ráno po finále. Zápasy jsou z hokej.cz, nastavení je v `data.py` v `MS_HOKEJ`.
-- Procenta u zápasů jsou vlastní odhad šance na výhru, ne kurzy sázkovek: šipky podle žebříčku PDC, Kometa podle tabulky a domácího ledu, reprezentace podle žebříčku IIHF.
+- Procenta u zápasů jsou vlastní odhad šance na výhru, ne kurzy sázkovek. Přepočítávají se při každém běhu:
+  - Kometa: síla týmů po každém zápase extraligy (vyladěno na třech sezonách), domácí led, před zápasem chybějící stálí hráči ze sestavy, při zápase skóre a zbývající čas.
+  - Šipky: žebříček PDC, při zápase stav na sety a legy.
+  - Reprezentace: žebříček IIHF, výsledky na turnaji, při zápase skóre a zbývající čas.
+  - Na novou sezonu přepiš v `data.py` blok `ELH`. Když živá data vypadnou, použije se odhad podle tabulky.
 - Premier League v šipkách se ukáže jen v hrací den. Termíny 2027 jsou v `data.py` v seznamu `PREMIER_LEAGUE`, na další rok je přepiš.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
@@ -41,4 +45,4 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 
 Na Windows přidej `pip install tzdata`. Obrázek bude v `out/obrazovka.png`.
 
-Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, darts-championship.com, F1sport.cz, Wikipedie (CC BY-SA 4.0), Al Kamel Systems (Daytona). Písmo Barlow (OFL).
+Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, darts-championship.com, F1sport.cz, Wikipedie (CC BY-SA 4.0), Al Kamel Systems (Daytona). Písmo Barlow (OFL).
