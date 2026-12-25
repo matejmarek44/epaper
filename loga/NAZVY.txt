@@ -1,0 +1,20 @@
+Sem vlož loga jako PNG (jde i JPG nebo WEBP, ne SVG).
+Názvy souborů malými písmeny přesně takto:
+
+f1.png             logo F1 (vedle nejbližšího závodu)
+kometa.png         znak Komety
+
+mercedes.png       Mercedes
+ferrari.png        Ferrari
+red_bull.png       Red Bull
+mclaren.png        McLaren
+rb.png             Racing Bulls
+alpine.png         Alpine
+haas.png           Haas
+audi.png           Audi
+williams.png       Williams
+aston_martin.png   Aston Martin
+cadillac.png       Cadillac
+
+Logo týmu se použije u týmu i u jeho jezdců.
+Nejlíp vypadá jednoduchá černá verze s průhledným pozadím.

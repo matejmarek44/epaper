@@ -1,0 +1,262 @@
+"""Stahování dat. Když zdroj vypadne, použije se poslední uložená verze z cache/."""
+import datetime as dt, html, json, re, sys, time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+import requests
+
+TZ = ZoneInfo("Europe/Prague")
+CACHE = Path(__file__).parent / "cache"
+UA = {"User-Agent": "epaper-obrazovka/1.0 (osobni e-paper displej; github.com)"}
+LAT, LON = 49.04, 16.59                       # Hrušovany u Brna
+KOMETA = "KOM"
+
+
+def get(url, **kw):
+    for i in range(3):                       # krátký výpadek zdroje nevadí, zkusí se to znovu
+        try:
+            r = requests.get(url, timeout=30, **{"headers": UA, **kw})
+            if r.status_code < 500 or i == 2:
+                r.raise_for_status()
+                return r
+        except (requests.ConnectionError, requests.Timeout):
+            if i == 2:
+                raise
+        time.sleep(3 * (i + 1))
+
+
+def cached(name, fn, max_age_min=0):
+    """Vrátí (data, stáří v minutách). Data (None, None), když nic není."""
+    CACHE.mkdir(exist_ok=True)
+    f = CACHE / f"{name}.json"
+    old = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    now = dt.datetime.now(TZ).timestamp()
+    age = (now - old["t"]) / 60 if old else None
+    if old and age < max_age_min:
+        return old["d"], age
+    try:
+        d = fn()
+        f.write_text(json.dumps({"t": now, "d": d}, ensure_ascii=False), encoding="utf-8")
+        return d, 0
+    except Exception as e:
+        print(f"[{name}] zdroj selhal: {type(e).__name__}", file=sys.stderr)
+        return (old["d"], age) if old else (None, None)
+
+
+# ---------- počasí (MET Norway) ----------
+def weather():
+    # podmínky MET Norway: ptát se "změnilo se něco od minule?", když ne, zůstává uložená předpověď
+    mark, old = CACHE / "pocasi_zmeneno.txt", CACHE / "pocasi.json"
+    head = dict(UA, **{"If-Modified-Since": mark.read_text()}) if mark.exists() and old.exists() else UA
+    r = get(f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={LAT}&lon={LON}", headers=head)
+    if r.status_code == 304:
+        return json.loads(old.read_text(encoding="utf-8"))["d"]
+    j = r.json()
+    out = []
+    for p in j["properties"]["timeseries"]:
+        h = p["data"].get("next_1_hours")
+        if not h:
+            continue
+        out.append({"t": p["time"], "temp": p["data"]["instant"]["details"]["air_temperature"],
+                    "wind": p["data"]["instant"]["details"].get("wind_speed", 0),
+                    "icon": h["summary"]["symbol_code"],
+                    "rain": h["details"].get("precipitation_amount", 0)})
+    if not out:
+        raise ValueError("prázdná předpověď")
+    if "Last-Modified" in r.headers:
+        mark.write_text(r.headers["Last-Modified"])
+    return out
+
+
+# ---------- F1 ----------
+def f1_calendar():
+    y = dt.datetime.now(TZ).year
+    out = []
+    for yy in (y, y + 1):
+        try:
+            j = get(f"https://raw.githubusercontent.com/sportstimes/f1/main/_db/f1/{yy}.json").json()
+        except requests.HTTPError:
+            continue
+        out += [{"name": r["name"], "gp": r["sessions"].get("gp") or r["sessions"].get("race"),
+                 "round": r["round"], "year": yy, "sessions": r["sessions"]}
+                for r in j["races"] if not r.get("canceled")]
+    out = [r for r in out if r["gp"]]
+    if not out:
+        raise ValueError("prázdný kalendář F1")
+    return sorted(out, key=lambda r: r["gp"])
+
+
+def f1_standings():
+    y = dt.datetime.now(TZ).year
+    for yy in (y, y - 1):          # po Novém roce nová sezona ještě nemá body
+        base = f"https://api.jolpi.ca/ergast/f1/{yy}"
+        c = get(f"{base}/constructorStandings.json").json()["MRData"]["StandingsTable"]["StandingsLists"]
+        d = get(f"{base}/driverStandings.json").json()["MRData"]["StandingsTable"]["StandingsLists"]
+        if c and d:
+            return {"year": yy, "round": int(c[0]["round"]),
+                    "drivers": [{"name": x["Driver"]["familyName"], "pos": x.get("position", "–"), "pts": x["points"],
+                                 "team": x["Constructors"][-1]["constructorId"]} for x in d[0]["DriverStandings"][:3]],
+                    "teams": [{"name": x["Constructor"]["name"], "pos": x.get("position", "–"), "pts": x["points"],
+                               "team": x["Constructor"]["constructorId"]} for x in c[0]["ConstructorStandings"][:3]]}
+    raise ValueError("žádné pořadí")
+
+
+# ---------- Kometa ----------
+def parse_kometa(page):
+    out = []
+    for b in page.split('<div class="schedule__item">')[1:]:
+        m = re.search(r'schedule__date">\s*(?:([^<]*?),)?\s*\S+\s+(\d+)\.(\d+)\.(\d{4})', b)
+        long = [html.unescape(x).strip() for x in re.findall(r'team--long">([^<]*)<', b)]
+        short = [x.strip() for x in re.findall(r'team--short">([^<]*)<', b)]
+        sc = re.search(r'schedule__score">(.*?)</div>', b, re.S)
+        if not (m and len(short) >= 2 and sc) or KOMETA not in short[:2]:
+            continue
+        txt = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", sc[1])).split())
+        home = short[0] == KOMETA
+        g = {"date": f"{m[4]}-{int(m[3]):02}-{int(m[2]):02}", "home": home,
+             "opp": long[1 if home else 0], "opp_short": short[1 if home else 0], "time": None, "score": None}
+        # "17:00" je čas, "2:4" / "2:3 sn" je výsledek (minuty mají vždy dvě číslice)
+        t = re.match(r"(\d{1,2}):(\d{2})(?!\d)", txt)
+        s = re.match(r"(\d{1,2}):(\d{1,2})\s*(pp|sn)?", txt)
+        played = "zapas.asp" in sc[1]
+        if s and (played or not t):
+            g["score"] = [int(s[1]), int(s[2])]
+            g["extra"] = s[3]
+        elif t:
+            g["time"] = f"{int(t[1])}:{t[2]}"
+        if not any((o["date"], o["opp_short"]) == (g["date"], g["opp_short"]) for o in out):
+            out.append(g)
+    if not out:
+        raise ValueError("nepodařilo se přečíst zápasy")
+    return sorted(out, key=lambda g: g["date"])
+
+
+def kometa():
+    n = dt.datetime.now(TZ)
+    season = n.year + (n.month >= 8)
+    for s in (season, season - 1):
+        try:
+            return parse_kometa(get(f"https://hc-kometa.cz/zapasy.asp?sezona={s}").content.decode("cp1250", "replace"))
+        except ValueError:
+            continue
+    raise ValueError("žádné zápasy")
+
+
+# ---------- MS v šipkách (PDC) ----------
+def parse_darts(page):
+    j = json.loads(re.search(r'id="live-config">(.*?)</script>', page, re.S)[1])
+    tz = ZoneInfo(j.get("tz", "Europe/London"))
+
+    def name(p):
+        return j["players"][p][0] if p in j["players"] else None      # soupeř z pavouka ještě není známý
+
+    out = []
+    for mid, m in sorted(j["matches"].items(), key=lambda kv: kv[1]["o"]):
+        g = {"t": dt.datetime.fromisoformat(m["s"]).replace(tzinfo=tz).isoformat(), "round": m["r"],
+             "p1": name(m["p1"]), "p2": name(m["p2"]), "score": None}
+        if m["st"] == "completed":
+            a = page.find(f'data-live-match="{mid}"')
+            block = page[a:page.find("</article>", a)] if a >= 0 else ""
+            sc = [re.search(rf'data-live-score="{k}"[^>]*>\s*(\d+)\s*<', block) for k in (1, 2)]
+            if all(sc):
+                g["score"] = [int(x[1]) for x in sc]
+        out.append(g)
+    if not out:
+        raise ValueError("žádné zápasy")
+    return out
+
+
+def darts():
+    """Ptá se často jen tehdy, když se čeká na výsledek, jinak jednou za 6 hodin."""
+    now, wait = dt.datetime.now(TZ), 6 * 60
+    try:
+        old = json.loads((CACHE / "sipky.json").read_text(encoding="utf-8"))["d"]
+        if any(not g["score"] and dt.timedelta(0) < now - dt.datetime.fromisoformat(g["t"]) < dt.timedelta(days=2) for g in old):
+            wait = 4
+    except (OSError, ValueError, KeyError):
+        pass
+    return cached("sipky", lambda: parse_darts(get("https://darts-championship.com/").content.decode("utf-8", "replace")), wait)
+
+
+# ---------- Premier League v šipkách ----------
+# Hrací dny 2027 podle PDC. Na další ročník stačí přepsat tenhle seznam.
+PREMIER_LEAGUE = {
+    "2027-02-04": "Glasgow", "2027-02-11": "Berlín", "2027-02-18": "Newcastle", "2027-02-25": "Belfast",
+    "2027-03-04": "Cardiff", "2027-03-11": "Nottingham", "2027-03-18": "Dublin", "2027-03-25": "Antverpy",
+    "2027-04-01": "Brighton", "2027-04-08": "Manchester", "2027-04-15": "Rotterdam", "2027-04-22": "Liverpool",
+    "2027-04-29": "Birmingham", "2027-05-06": "Leeds", "2027-05-13": "Aberdeen", "2027-05-20": "Sheffield",
+    "2027-05-27": "Londýn"}
+
+
+def parse_premier(wiki, day):
+    """Zápasy jednoho večera ze zdrojového textu anglické Wikipedie."""
+    head = re.search(rf"^=+\s*{day.day} {day:%B}\b[^\n]*$", wiki, re.M)
+    if not head:
+        raise ValueError("večer na stránce není")
+    sec = wiki[head.end():]
+    end = re.search(r"^=+[^=\n]+=+\s*$", sec, re.M)
+    sec = sec[:end.start()] if end else sec
+
+    def who(x):
+        m = re.search(r"\{\{(?:PDCFlag|flagathlete)\|(?:\[\[)?([^|}\]]+)", x or "")
+        return m[1].strip() if m and m[1].strip().upper() not in ("", "TBD", "TBC") else None
+
+    out = []
+    if "TeamBracket" in sec:
+        f = {k: v for k, v in re.findall(r"\|\s*(RD\d-(?:team|score)\d)\s*=[ \t]*([^\n]*)", sec)}
+        for rd, n in ((1, 4), (2, 2), (3, 1)):
+            for i in range(n):
+                a, b = 2 * i + 1, 2 * i + 2
+                sc = [re.match(r"[' ]*(\d+)", f.get(f"RD{rd}-score{k}", "")) for k in (a, b)]
+                out.append({"round": rd, "p1": who(f.get(f"RD{rd}-team{a}")), "p2": who(f.get(f"RD{rd}-team{b}")),
+                            "score": [int(x[1]) for x in sc] if all(sc) else None,
+                            # kontumace (soupeř odstoupil): číslo vítěze 1/2
+                            "wo": next((j for j, k in ((1, a), (2, b)) if "w/o" in f.get(f"RD{rd}-score{k}", "")), None)})
+    else:                                                    # finálový večer je obyčejná tabulka
+        rd = 2
+        for line in sec.splitlines():
+            if "'Final'" in line:
+                rd = 3
+            if line.count("{{PDCFlag") == 2:
+                p = [who(x) for x in re.split(r"\|\|", line) if "PDCFlag" in x]
+                sc = re.search(r"\|\|[^|]*\|\s*'*(\d+)'*\s*(?:–|-|&ndash;)\s*'*(\d+)", line)
+                if len(p) == 2:
+                    out.append({"round": rd, "p1": p[0], "p2": p[1], "score": [int(sc[1]), int(sc[2])] if sc else None})
+    # výsledek platí, až když je dohráno (6 legů v lize, 10 v semifinále a 11 ve finále play-off)
+    need = {1: 6, 2: 6, 3: 6} if "TeamBracket" in sec else {2: 10, 3: 11}
+    for g in out:
+        if g["score"] and max(g["score"]) < need[g["round"]]:
+            g["score"] = None
+    if not out:
+        raise ValueError("žádné zápasy")
+    return out
+
+
+def premier(day):
+    """V hrací den vrátí (večer, město, zápasy nebo None), jindy None. Mimo hrací den nic nestahuje."""
+    key = f"{day:%Y-%m-%d}"
+    if key not in PREMIER_LEAGUE:
+        return None
+    url = f"https://en.wikipedia.org/wiki/{day.year}_Premier_League_Darts?action=raw"
+    ms, _ = cached(f"premier_{key}", lambda: parse_premier(get(url).text, day), 4)
+    return list(PREMIER_LEAGUE).index(key) + 1, PREMIER_LEAGUE[key], ms
+
+
+# ---------- zprávy F1 (RSS webu F1sport.cz) ----------
+TRH = re.compile(r"smlouv|kontrakt|podeps|podpis|podepíš|prodlouž|přestup|angaž|konč[íi](?!cí)|konec |odchá|odejde|odchod|opust|opouš|nahrad|nástup"
+                 r"|vyhod|vyhaz|propust|jedná|nabíd|šéf|setrv|zůst|posil|míří|zamíř|přich[áa]z|potvrdil|oficiáln|sestav", re.I)
+BALAST = re.compile(r"kvíz|statisti|galeri|zpátky v čase|v histori|hlášk|tabulk|pondělník|redaktorů|čtenářů|anket|rekord"
+                    r"|podcast|soutěž|největších|rozlosov|demoliční", re.I)
+
+
+def news():
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    out = []
+    for it in ET.fromstring(get("https://f1sport.auto.cz/rss").content).iter("item"):
+        title = " ".join((it.findtext("title") or "").split())
+        if title and not BALAST.search(title):
+            out.append({"t": parsedate_to_datetime(it.findtext("pubDate")).isoformat(), "title": title,
+                        "trh": bool(TRH.search(title))})
+    if not out:
+        raise ValueError("žádné zprávy")
+    return sorted(out, key=lambda n: n["t"], reverse=True)

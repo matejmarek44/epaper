@@ -1,0 +1,540 @@
+"""Vykreslí černobílou obrazovku 800 x 480 pro e-paper do out/obrazovka.png."""
+import datetime as dt, math, os, sys
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+import data
+from data import TZ
+
+W, H = 800, 480
+HERE = Path(__file__).parent
+DNY = ["pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota", "neděle"]
+DN = ["po", "út", "st", "čt", "pá", "so", "ne"]
+MES = ["ledna", "února", "března", "dubna", "května", "června", "července", "srpna", "září", "října", "listopadu", "prosince"]
+GP = {"Australian": "Austrálie", "Chinese": "Čína", "Japanese": "Japonsko", "Bahrain": "Bahrajn",
+      "Saudi Arabian": "Saúdská Arábie", "Miami": "Miami", "Canadian": "Kanada", "Monaco": "Monako",
+      "Portuguese": "Portugalsko", "British": "Británie", "Austrian": "Rakousko", "Belgian": "Belgie",
+      "Hungarian": "Maďarsko", "Dutch": "Nizozemsko", "Italian": "Itálie", "Spanish": "Španělsko",
+      "Barcelona-Catalunya": "Barcelona", "Azerbaijan": "Ázerbájdžán", "Turkish": "Turecko",
+      "Singapore": "Singapur", "United States": "USA", "Mexican": "Mexiko", "Brazilian": "Brazílie",
+      "Las Vegas": "Las Vegas", "Qatar": "Katar", "Abu Dhabi": "Abú Dhabí"}
+
+img = Image.new("1", (W, H), 1)
+d = ImageDraw.Draw(img)
+d.fontmode = "1"                 # ostré hrany bez šedé
+_f = {}
+
+
+def F(size, w="SemiBold"):
+    return _f.setdefault((size, w), ImageFont.truetype(str(HERE / f"fonts/BarlowSemiCondensed-{w}.ttf"), size))
+
+
+def T(x, y, s, f, fill=0, a="ls"):
+    """Text na účaří y. Vrací šířku."""
+    d.text((x, y), s, font=f, fill=fill, anchor=a)
+    return d.textlength(s, font=f)
+
+
+def fit(s, f, w):
+    if d.textlength(s, font=f) <= w:
+        return s
+    while s and d.textlength(s + "…", font=f) > w:
+        s = s[:-1]
+    return s.rstrip(" ,.-") + "…"
+
+
+# ---------- ikony počasí ----------
+def icon(cx, cy, size, code, fg=0):
+    S = 8
+    n = size * S
+    m = Image.new("L", (n, n), 0)
+    q = ImageDraw.Draw(m)
+    u = n / 32
+    lw = max(1.9 * u, 2 * S)
+    night, base = code.endswith("_night"), code.split("_")[0]
+
+    def sun(x, y, r, rays=True):
+        q.ellipse([(x - r) * u, (y - r) * u, (x + r) * u, (y + r) * u], outline=255, width=int(lw))
+        if rays:
+            for k in range(8):
+                a = k * math.pi / 4
+                q.line([(x + math.cos(a) * (r + 2.6)) * u, (y + math.sin(a) * (r + 2.6)) * u,
+                        (x + math.cos(a) * (r + 5.6)) * u, (y + math.sin(a) * (r + 5.6)) * u], fill=255, width=int(lw))
+
+    def moon(x, y, r):
+        q.ellipse([(x - r) * u, (y - r) * u, (x + r) * u, (y + r) * u], fill=255)
+        q.ellipse([(x - r * .35) * u, (y - r * 1.25) * u, (x + r * 1.55) * u, (y + r * .65) * u], fill=0)
+
+    def cloud(x, y, k=1.0, solid=False):
+        def shape(o, c):
+            for bx, by, r in ((-6, 1, 5), (0, -3, 7), (7, 1, 5)):
+                rr = r * k - o
+                q.ellipse([(x + bx * k - rr) * u, (y + by * k - rr) * u, (x + bx * k + rr) * u, (y + by * k + rr) * u], fill=c)
+            q.rectangle([(x - 6 * k) * u, (y - 1 * k) * u, (x + 7 * k) * u, (y + 6 * k - o) * u], fill=c)
+        shape(-1.6, 0)
+        shape(0, 255)
+        if not solid:
+            shape(lw / u, 0)
+
+    if base in ("clearsky",):
+        moon(16, 16, 11) if night else sun(16, 16, 6.5)
+    elif base == "fair":                     # skoro jasno: velké slunce/měsíc a malý mráček
+        moon(13, 13, 11) if night else sun(14, 14, 6)
+        cloud(22, 24, .62)
+    elif base == "partlycloudy":
+        moon(11, 11, 9) if night else sun(20, 12, 5)
+        cloud(18 if night else 13, 22, .95)
+    elif base == "fog":
+        for i, (a, b) in enumerate(((6, 26), (3, 23), (8, 29), (5, 24))):
+            q.line([a * u, (7 + 6 * i) * u, b * u, (7 + 6 * i) * u], fill=255, width=int(lw * 1.2))
+    elif base == "cloudy":
+        cloud(16, 17, 1.15)
+    else:
+        if "showers" in base and not night:
+            sun(22, 9, 4)
+        cloud(16, 13, 1.0, solid=True)
+        for i, x in enumerate((9, 16, 23)):
+            y = 24 + (i % 2) * 2
+            if "snow" in base or ("sleet" in base and i % 2):
+                r = 2.3
+                q.ellipse([(x - r) * u, (y + 1 - r) * u, (x + r) * u, (y + 1 + r) * u], fill=255)
+            else:
+                q.line([(x + 1) * u, (y - 2) * u, (x - 1.5) * u, (y + 4.5) * u], fill=255, width=int(lw * 1.1))
+        if "thunder" in base:
+            q.polygon([(c[0] * u, c[1] * u) for c in ((17, 13), (11, 23), (15.5, 23), (13, 31), (21, 20), (16.5, 20), (20, 13))], fill=255)
+    m = m.resize((size, size), Image.BOX).point(lambda v: 255 if v > 120 else 0).convert("1")
+    d.bitmap((int(cx - size / 2), int(cy - size / 2)), m, fill=fg)
+
+
+def logo(name, x, y, w, h, a="mm"):
+    """Vloží loga/<name>.png do rámečku w x h (kotva l/m/r). Vrací False, když soubor chybí."""
+    f = next((p for e in ("png", "webp", "jpg", "jpeg") for p in [HERE / "loga" / f"{name}.{e}"] if p.exists()), None)
+    if not f:
+        return False
+    try:
+        im = Image.open(f).convert("RGBA")
+        alpha = im.getchannel("A")
+        if alpha.getextrema()[0] < 128:              # průhledné pozadí
+            im, alpha = (z.crop(alpha.getbbox()) for z in (im, alpha))
+            grey = im.convert("L")
+            ink = ImageOps.invert(grey)
+            px = ink.histogram(alpha.point(lambda v: 255 if v > 128 else 0))
+            if sum(px[128:]) < .12 * sum(px):        # celé světlé logo: tiskne se jeho tvar
+                ink = alpha
+            else:
+                ink = Image.composite(ink, Image.new("L", im.size, 0), alpha)
+        else:
+            ink = ImageOps.invert(im.convert("L"))
+            ink = ink.crop(ink.point(lambda v: 255 if v > 40 else 0).getbbox())
+        k = min(w / ink.width, h / ink.height)
+        size = max(1, round(ink.width * k)), max(1, round(ink.height * k))
+        ink = ImageOps.autocontrast(ink.resize(size, Image.LANCZOS)).point(lambda v: 255 if v > 118 else 0).convert("1")
+        x -= {"l": 0, "m": size[0] // 2, "r": size[0]}[a[0]]
+        d.bitmap((round(x), round(y - size[1] / 2)), ink, fill=0)
+        return True
+    except Exception as e:
+        print(f"[logo {name}] {type(e).__name__}", file=sys.stderr)
+        return False
+
+
+def shrink(s, size, w, room):
+    while size > 16 and d.textlength(s, font=F(size, w)) > room:
+        size -= 1
+    return fit(s, F(size, w), room), F(size, w)
+
+
+def empty(x, y, *lines):
+    for i, s in enumerate(lines):
+        T(x, y + i * 21, s, F(17, "Medium"))
+
+
+def ts(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(TZ)
+
+
+def rel(day, today):
+    n = (day - today).days
+    return "dnes" if n == 0 else "zítra" if n == 1 else f"{DN[day.weekday()]} {day.day}. {day.month}."
+
+
+def hm(t):
+    return f"{t.hour}:{t:%M}"
+
+
+def dny(n):
+    return "dnes" if n == 0 else "zítra" if n == 1 else f"za {n} dny" if n < 5 else f"za {n} dní"
+
+
+# ---------- panely ----------
+def p_date(now):
+    d.rectangle([0, 0, 219, 131], fill=0)
+    big = F(104, "Bold")
+    w = T(14, 88, str(now.day), big, 1)
+    x = 14 + w + 12
+    T(x, 40, MES[now.month - 1], F(23, "SemiBold"), 1)
+    T(x, 66, str(now.year), F(23, "Medium"), 1)
+    T(x, 88, f"{now.isocalendar()[1]}. týden", F(17, "Medium"), 1)
+    T(14, 120, DNY[now.weekday()], F(28, "Bold"), 1)
+    T(208, 120, f"stav {hm(now)}", F(17, "Medium"), 1, "rs")
+
+
+def p_weather(w, now):
+    if not w:
+        return empty(240, 60, "Počasí teď není k dispozici.")
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    w = [h for h in w if ts(h["t"]) >= hour]
+    if not w:
+        return empty(240, 60, "Předpověď je zastaralá.")
+    c = w[0]
+    icon(268, 44, 64, c["icon"])
+    temp = c["temp"]
+    if len(w) > 1:                           # mezi celými hodinami se teplota dopočítá
+        temp += (w[1]["temp"] - temp) * min(1, max(0, (now - ts(c["t"])).total_seconds() / 3600))
+    s = f"{round(temp)}°".replace("-", "−")
+    T(308, 64, s, F(62 if d.textlength(s, font=F(62, "Bold")) < 92 else 48, "Bold"))
+    day = [h["temp"] for h in w[:24]]
+    span = f"24 h: {round(min(day))}° až {round(max(day))}°".replace("-", "−")
+    wind = f"vítr {round(c['wind'] * 3.6)} km/h"
+    nxt = w[1:9]
+    wet = any(h["rain"] >= .1 for h in nxt)
+    if wet:                                   # nahoře se místo stáhne, dole vznikne graf srážek
+        snow = sum(h["rain"] for h in nxt if "snow" in h["icon"])
+        rain = sum(h["rain"] for h in nxt) - snow
+        total = f"déšť {mm(rain)} mm, sníh {mm(snow)} cm" if min(rain, snow) >= .1 else "".join(([f"naprší {mm(rain)} mm"] if rain >= .1 else []) +
+                           ([f"sníh asi {mm(snow)} cm"] if snow >= .1 else []))   # 1 mm vody = zhruba 1 cm sněhu
+        T(236, 90, span, F(16))
+        T(236, 107, wind, F(16, "Medium"))
+        T(236, 125, *shrink(total, 17, "Bold", 172))
+    else:
+        T(236, 100, span, F(18))
+        T(236, 121, wind, F(18, "Medium"))
+    x0, step = 414, 48
+    for i, h in enumerate(nxt):
+        x = x0 + i * step + step // 2 - 8
+        T(x, 17 if wet else 22, f"{ts(h['t']).hour}:00", F(16, "Medium"), a="ms")
+        icon(x, 37 if wet else 44, 32, h["icon"])
+        T(x + 2, 76 if wet else 85, f"{round(h['temp'])}°".replace("-", "−"), F(22 if wet else 24, "Bold"), a="ms")
+    if wet:
+        rain_graph(nxt, x0 - 8, step)
+    else:
+        for i, line in enumerate(wrap(forecast_talk(w, now), F(16, "Medium"), 376)[:2]):
+            T(x0 + 2, 106 + i * 18, line, F(16, "Medium"))
+
+
+def mm(v):
+    return f"{v:.0f}" if v >= 9.95 else f"{v:.1f}".replace(".", ",")
+
+
+def rain_graph(hs, x0, step):
+    """Schodový graf srážek po hodinách: déšť plný, sníh tečkovaný."""
+    base, top = 127, 23
+    full = max(2, max(h["rain"] for h in hs))
+    prev = 0
+    for i, h in enumerate(hs):
+        x, r = x0 + i * step, h["rain"]
+        n = max(2, round(top * r / full)) if r >= .1 else 0
+        if n:
+            if "snow" in h["icon"]:
+                for yy in range(base - n, base):
+                    for xx in range(x, x + step):
+                        if (xx + yy) % 3 == 0:
+                            d.point((xx, yy), fill=0)
+                d.line([x, base - n, x + step - 1, base - n], fill=0)
+            else:
+                d.rectangle([x, base - n, x + step - 1, base], fill=0)
+            T(x + step // 2, base - n - 3, mm(r), F(14, "Bold"), a="ms")
+        if n != prev:
+            d.line([x, base - n, x, base - prev], fill=0)
+        prev = n
+    d.line([x0 + len(hs) * step, base - prev, x0 + len(hs) * step, base], fill=0)
+    d.line([x0, base, x0 + len(hs) * step, base], fill=0)
+
+
+def wrap(s, f, w):
+    out = [""]
+    for word in s.split(" "):
+        if d.textlength((out[-1] + " " + word).strip(), font=f) <= w:
+            out[-1] = (out[-1] + " " + word).strip()
+        else:
+            out.append(word)
+    return out
+
+
+# Hlášky jako z televizní předpovědi. Vybírají se podle skutečných dat, klidně je přepiš.
+OBLOHA = {
+    ("jasno", True): ["Čeká nás klidná noc s převážně jasnou oblohou.", "Kdo má dalekohled, ať ho vytáhne, noc bude většinou jasná.",
+                      "Mraků bude v noci pomálu, hvězdy budou vidět krásně."],
+    ("jasno", False): ["Sluníčko se dnes šetřit nebude.", "Přichystejte si sluneční brýle, mraků bude pomálu.",
+                       "Obloha se ukáže v tom nejlepším světle."],
+    ("polojasno", True): ["Nocí budou putovat mraky, srážky ale nečekáme.", "Měsíc si bude hrát s mraky na schovávanou."],
+    ("polojasno", False): ["Slunce si bude s mraky hrát na schovávanou.", "Slunce se bude střídat s mraky, deštník ale nechte doma."],
+    ("zataženo", True): ["Noc zůstane pod mrakem, srážky ale nečekáme.", "Hvězdy dnes neuvidíme, obloha zůstane zatažená."],
+    ("zataženo", False): ["Slunce si dnes bere volno, zůstane schované za mraky.", "Bude zataženo, pršet by ale nemělo."],
+    ("mlha", True): ["Pozor na mlhy, za volantem raději uberte plyn."],
+    ("mlha", False): ["Pozor na mlhy, za volantem raději uberte plyn."]}
+
+
+def forecast_talk(w, now):
+    nxt = w[1:9]
+
+    def sky(c):
+        b = c.split("_")[0]
+        return "jasno" if b in ("clearsky", "fair") else "polojasno" if b == "partlycloudy" else "mlha" if b == "fog" else "zataženo"
+
+    kinds = [sky(h["icon"]) for h in nxt]
+    kind = "mlha" if kinds.count("mlha") >= 2 else max(("jasno", "polojasno", "zataženo", "mlha"), key=kinds.count)
+    night = sum(not 6 <= ts(h["t"]).hour < 18 for h in nxt[:4]) >= 3
+    pool = OBLOHA[kind, night]
+    first = pool[(now.toordinal() * 4 + now.hour // 6) % len(pool)]        # mění se po 6 hodinách
+    lo, hi = min(h["temp"] for h in nxt), max(h["temp"] for h in nxt)
+    gust = round(max(h["wind"] for h in nxt) * 3.6)
+    later = next((h for h in w[9:24] if h["rain"] >= .1), None)
+    deg = lambda v: f"{round(v)} °C".replace("-", "−")
+    if later:
+        t = ts(later["t"])
+        day = "V noci" if t.hour < 5 else "Zítra" if t.date() > now.date() else "Dnes"
+        if any(k in first for k in ("srážky", "pršet", "deštník")):      # ať si věty neodporují
+            first = first.split(",")[0] + "."
+        second = f"{day} kolem {t.hour}. hodiny může začít {'sněžit' if 'snow' in later['icon'] else 'pršet'}."
+    elif gust >= 32:
+        second = f"Pořádně ale zafouká, až {gust} km/h."
+    elif round(lo) < 0:
+        second = f"Teplota klesne až na {deg(lo)}, pozor na námrazu."
+    elif hi >= 30:
+        second = f"Rtuť vyšplhá až na {deg(hi)}, nezapomeňte pít."
+    elif hi - w[0]["temp"] >= 2:
+        second = f"Teplota vystoupá na {deg(hi)}."
+    elif w[0]["temp"] - lo >= 2:
+        second = f"Ochladí se na {deg(lo)}."
+    else:
+        second = f"Teploty se budou držet kolem {deg((lo + hi) / 2)}."
+    return f"{first} {second}"
+
+
+RELACE = {"fp1": "Trénink 1", "fp2": "Trénink 2", "fp3": "Trénink 3", "qualifying": "Kvalifikace",
+          "sprintQualifying": "Kvalif. na sprint", "sprint": "Sprint", "gp": "Závod", "race": "Závod"}
+
+
+def weekend(x, w, r, now, first):
+    ses = sorted((ts(t), k) for k, t in r["sessions"].items() if k in RELACE)
+    a, b = ses[0][0].date(), ses[-1][0].date()
+    room = w - 70 if first and logo("f1", x + w, 150, 62, 26, "rm") else w
+    T(x, 160, *shrink(GP.get(r["name"], r["name"]), 28 if first else 25, "Bold", room))
+    span = f"{a.day}.–{b.day}. {b.month}." if a.month == b.month else f"{a.day}. {a.month}.–{b.day}. {b.month}."
+    n = (a - now.date()).days
+    T(x, 180, f"{r['round']}. závod, {span}" + (f", {dny(n)}" if first and n > 0 else ""), F(17, "Medium"))
+    d.line([x, 187, x + w, 187], fill=0)
+    nxt = next((k for t, k in ses if t > now), None) if first else None
+    for i, (t, k) in enumerate(ses[:5]):
+        y = 206 + i * 21
+        hot = k in ("gp", "race") or k == nxt
+        if k == nxt:                      # nejbližší relace je zvýrazněná
+            d.rectangle([x, y - 16, x + w, y + 4], fill=0)
+        c = 1 if k == nxt else 0
+        T(x + 5, y, DN[t.weekday()], F(18, "Medium"), c)
+        T(x + 76, y, hm(t), F(20, "Bold"), c, "rs")
+        T(x + 86, y, RELACE[k], F(18, "Bold" if hot else "Medium"), c)
+
+
+def table(x, w, head, note, rows):
+    T(x, 317, head, F(20, "Bold"))
+    T(x + w, 317, note, F(15, "Medium"), a="rs")
+    d.line([x, 323, x + w, 323], fill=0)
+    has = [logo(r["team"], x + 45, 339 + i * 27, 32, 23) for i, r in enumerate(rows)]
+    nx = 67 if any(has) else 31
+    for i, r in enumerate(rows):
+        y = 347 + i * 27
+        T(x + 22, y, f"{r['pos']}.", F(22, "Bold"), a="rs")
+        p = f"{float(r['pts']):g}".replace(".", ",") + ("" if any(has) else " b.")
+        T(x + nx, y, *shrink(r["name"], 22, "SemiBold", w - nx - 8 - d.textlength(p, font=F(22, "Bold"))))
+        T(x + w, y, p, F(22, "Bold"), a="rs")
+
+
+KOLA = {"Round 1": "1. kolo", "Round 2": "2. kolo", "Round 3": "3. kolo", "Last 16": "osmifinále",
+        "Quarter-Finals": "čtvrtfinále", "Semi-Finals": "semifinále", "Final": "finále"}
+
+
+def darts_day(ms, now):
+    """Zápasy dne, který se má ukázat: do 9 h včerejší výsledky, pak dnešek, jinak nejbližší hrací den."""
+    days = {}
+    for m in ms or []:
+        days.setdefault(ts(m["t"]).date(), []).append(m)
+    today = now.date()
+    y = today - dt.timedelta(1)
+    if now.hour < 9 and y in days:
+        return y, days[y]
+    nxt = min((x for x in days if x >= today), default=None)
+    return (nxt, days[nxt]) if nxt and (nxt - today).days <= 21 else (None, [])
+
+
+def surname(n):
+    p = n.split()
+    i = next((k for k, w in enumerate(p) if k and w.lower() in ("van", "de", "der", "den", "von", "o'")), len(p) - 1)
+    return " ".join(p[i:])
+
+
+def p_darts(day, ms, now, x, w):
+    T(x, 160, "MS v šipkách", F(28, "Bold"))
+    when = "včera" if day < now.date() else rel(day, now.date())
+    rounds = list(dict.fromkeys(KOLA.get(m["round"], m["round"]) for m in ms))
+    T(x, 180, fit(f"{when}, {' a '.join(rounds)}", F(17, "Medium"), w), F(17, "Medium"))
+    d.line([x, 187, x + w, 187], fill=0)
+    darts_rows([dict(m, label=hm(ts(m["t"]))) for m in ms], x, w)
+
+
+def p_premier(pl, x, w):
+    n, city, ms = pl
+    T(x, 160, "Premier League", F(28, "Bold"))
+    T(x, 180, f"šipky dnes, {'finále' if n == len(data.PREMIER_LEAGUE) else f'{n}. večer'}, {city}", F(17, "Medium"))
+    d.line([x, 187, x + w, 187], fill=0)
+    if not ms:
+        return empty(x, 208, "Zápasy zatím nejsou", "k dispozici.")
+    darts_rows([dict(m, label={1: "ČF", 2: "SF", 3: "F"}[m["round"]]) for m in ms], x, w)
+
+
+def darts_rows(ms, x, w):
+    names = [surname(p) for p in {p for m in ms for p in (m["p1"], m["p2"]) if p}]
+    step = min(21, (102 if len(ms) < 7 else 104) / max(1, len(ms)))
+    size = 18 if step >= 17 else 15
+    last = None
+    for i, m in enumerate(ms):
+        y, t = round((205 if step >= 17 else 201) + i * step), m["label"]
+        if t != last:
+            T(x + 43, y, t, F(size, "Bold"), a="rs")
+        last = t
+        nx, room = x + 52, w - 52
+        if not m["p1"] and not m["p2"]:
+            T(nx, y, "soupeři zatím neznámí", F(size, "Medium"))
+            continue
+        # při shodě příjmení (Ross Smith / Michael Smith) i iniciála
+        a, b = ((n[0] + ". " if names.count(surname(n)) > 1 else "") + surname(n) if n else "?" for n in (m["p1"], m["p2"]))
+        sc, wo = m["score"], m.get("wo")
+        mid = " kont. " if wo else f" {sc[0]}:{sc[1]} " if sc else " – "
+        wa, wb = ("Bold" if wo == 1 or sc and sc[0] > sc[1] else "Medium"), ("Bold" if wo == 2 or sc and sc[1] > sc[0] else "Medium")
+        z = size
+        while z > 13 and sum(d.textlength(q, font=F(z, f)) for q, f in ((a, wa), (mid, "Bold"), (b, wb))) > room:
+            z -= 1
+        for q, f in ((a, wa), (mid, "Bold"), (b, wb)):
+            nx += T(nx, y, q, F(z, f))
+
+
+def p_f1(cal, st, dday, dms, pl, now):
+    nxt = [r for r in cal or [] if ts(r["gp"]) + dt.timedelta(hours=2) > now]
+    if nxt:
+        weekend(14, 200, nxt[0], now, True)
+        if len(nxt) > 1 and not dms and not pl:  # když se nehrají šipky, je tu další závod
+            weekend(236, 220, nxt[1], now, False)
+    else:
+        T(14, 160, "Formule 1", F(28, "Bold"))
+        empty(14, 208, "Program teď není", "k dispozici.")
+    if dms:
+        p_darts(dday, dms, now, 236, 220)
+    elif pl:
+        p_premier(pl, 236, 220)
+    if not st:
+        return empty(14, 320, "Pořadí F1 není k dispozici.")
+    done = cal and not [r for r in cal if r["year"] == st["year"] and ts(r["gp"]) > now]
+    note = f"konec {st['year']}" if done else f"po {st['round']}. závodě"
+    table(14, 200, "Jezdci F1", note, st["drivers"])
+    table(236, 220, "Týmy F1", note, st["teams"])
+
+
+def p_kometa(gs, now):
+    x, xr = 488, 786
+    big = logo("kometa", x, 188, 150, 92, "lm")      # znak s nápisem nahrazuje nadpis
+    if not big:
+        T(x, 165, "Kometa Brno", F(30, "Bold"))
+    if gs is None:
+        return empty(x, 262 if big else 200, "Zápasy nejsou k dispozici.")
+    past = [g for g in gs if g["score"]]
+    if past:
+        g = past[-1]
+        a, b = g["score"]
+        us, them = (a, b) if g["home"] else (b, a)
+        gd = dt.date.fromisoformat(g["date"])
+        res = "výhra" if us > them else "prohra"
+        ex = {"pp": " v prodl.", "sn": " na nájezdy"}.get(g.get("extra"), "")
+        where = ("doma, " if g["home"] else "venku, ") + KRATCE.get(g["opp_short"], g["opp"])
+        when = f"{DN[gd.weekday()]} {gd.day}. {gd.month}."
+    if past and big:
+        cx = 717
+        d.rectangle([648, 142, xr, 236], fill=0)
+        T(cx, 189, f"{a}:{b}", F(56, "Bold"), 1, "ms")
+        s, f = shrink(res + ex if ex else f"{res} {when}", 19, "Bold", 130)
+        T(cx, 209, s, f, 1, "ms")
+        s, f = shrink(where, 18, "SemiBold", 130)
+        T(cx, 229, s, f, 1, "ms")
+    elif past:
+        d.rectangle([x, 178, xr, 268], fill=0)
+        T(x + 66, 249, f"{a}:{b}", F(74 if a < 10 and b < 10 else 52, "Bold"), 1, "ms")
+        tx = x + 140
+        T(tx, 206, res + ex, F(23, "Bold"), 1)
+        T(tx, 231, fit(where, F(20), 152), F(20), 1)
+        T(tx, 255, when, F(20, "Medium"), 1)
+    nxt = [g for g in gs if not g["score"] and g["date"] >= f"{now:%Y-%m-%d}"]
+    if not nxt:
+        return empty(x, 270 if big else 300, "Další zápasy zatím nejsou vypsané.")
+    for i, g in enumerate(nxt[:6 if big else 5]):
+        y, gd, w = (263 + i * 29 if big else 294 + i * 28), dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
+        T(x, y, dny((gd - now.date()).days), F(20, "Bold" if i == 0 else "Medium"))
+        T(x + 131, y, g["time"] or "?", F(20, "Bold" if i == 0 else "Medium"), a="rs")
+        T(x + 142, y, fit(KRATCE.get(g["opp_short"], g["opp"]), F(22, w), 114), F(22, w))
+        T(xr, y, "doma" if g["home"] else "venku", F(16, "Medium"), a="rs")
+
+
+def p_news(ns, now):
+    d.rectangle([0, 419, 105, H], fill=0)
+    T(14, 446, "Zprávy", F(24, "Bold"), 1)
+    T(14, 469, "ze světa F1", F(17, "Medium"), 1)
+    ns = [n for n in ns or [] if now - ts(n["t"]) < dt.timedelta(days=10)]
+    if not ns:
+        return empty(120, 454, "Zprávy teď nejsou k dispozici.")
+    # nejdřív až dvě čerstvé zprávy o přestupech, smlouvách a změnách v týmech, zbytek nejnovější
+    pick = [n for n in ns if n["trh"] and now - ts(n["t"]) < dt.timedelta(days=4)][:2]
+    pick += [n for n in ns if n not in pick][:3 - len(pick)]
+    for i, n in enumerate(sorted(pick, key=lambda n: n["t"], reverse=True)):
+        y, t = 437 + i * 19, ts(n["t"])
+        age = (now.date() - t.date()).days
+        x = 118
+        if now - t < dt.timedelta(hours=4):
+            d.rectangle([x, y - 14, x + 42, y + 3], fill=0)
+            T(x + 21, y, "NOVÉ", F(15, "Bold"), 1, "ms")
+        else:
+            T(x, y, "dnes" if age <= 0 else "včera" if age == 1 else f"{t.day}. {t.month}.", F(16, "Medium"))
+        T(x + 50, y, *shrink(n["title"], 18, "Bold" if n["trh"] else "Medium", 788 - x - 50))
+
+
+KRATCE = {"PCE": "Pardubice", "MBL": "Ml. Boleslav", "SPA": "Sparta", "CEB": "Budějovice", "PLZ": "Plzeň",
+          "KVA": "K. Vary", "LIT": "Litvínov", "OLO": "Olomouc", "TRI": "Třinec", "KLA": "Kladno",
+          "LIB": "Liberec", "VIT": "Vítkovice", "HRK": "Hradec"}
+
+
+def main():
+    now = dt.datetime.now(TZ)
+    if os.environ.get("TEST_NOW"):
+        now = dt.datetime.fromisoformat(os.environ["TEST_NOW"]).replace(tzinfo=TZ)
+    wx, wa = data.cached("pocasi", data.weather, 4)
+    cal, _ = data.cached("f1_vikendy", data.f1_calendar, 4)
+    st, _ = data.cached("f1_top3", data.f1_standings, 4)
+    ko, _ = data.cached("kometa", data.kometa, 4)
+    ns, _ = data.cached("zpravy", data.news, 4)
+    dday, dms = darts_day(data.darts()[0], now)
+    pl = data.premier(now.date())
+    for fn, a in ((p_date, (now,)), (p_weather, (wx, now)), (p_f1, (cal, st, dday, dms, pl, now)), (p_kometa, (ko, now)), (p_news, (ns, now))):
+        try:
+            fn(*a)
+        except Exception as e:       # jeden rozbitý panel nesmí shodit celý displej
+            print(f"[{fn.__name__}] {type(e).__name__}", file=sys.stderr)
+            if os.environ.get("DEBUG"):
+                raise
+    d.rectangle([220, 130, W, 131], fill=0)
+    d.rectangle([0, 297, 470, 298], fill=0)
+    d.rectangle([470, 132, 471, 417], fill=0)
+    d.rectangle([0, 417, W, 418], fill=0)
+    out = HERE / "out"
+    out.mkdir(exist_ok=True)
+    img.convert("RGB").save(out / "obrazovka.png")
+    print("hotovo", img.size)
+
+
+if __name__ == "__main__":
+    main()
