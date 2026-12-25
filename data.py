@@ -172,6 +172,72 @@ def motogp_standings():
     raise ValueError("žádné pořadí")
 
 
+# ---------- výsledky posledního závodu ----------
+def f1_result():
+    """Stupně vítězů a kolik míst v šampionátu kdo po závodě získal nebo ztratil."""
+    y = dt.datetime.now(TZ).year
+    for yy in (y, y - 1):
+        base = f"https://api.jolpi.ca/ergast/f1/{yy}"
+        races = get(f"{base}/last/results.json?limit=3").json()["MRData"]["RaceTable"]["Races"]
+        if not races:
+            continue
+        r = races[0]
+        n = int(r["round"])
+
+        def table(k):
+            ls = get(f"{base}/{k}/driverStandings.json").json()["MRData"]["StandingsTable"]["StandingsLists"]
+            return {x["Driver"]["driverId"]: int(x["position"]) for x in ls[0]["DriverStandings"] if x.get("position")} if ls else {}
+        new, old = table(n), table(n - 1) if n > 1 else {}
+        return {"year": yy, "round": n, "name": r["raceName"].replace(" Grand Prix", ""), "end": f"{r['date']}T{r.get('time', '14:00:00Z')}".replace("Z", "+00:00"),
+                "top": [{"name": x["Driver"]["familyName"], "gap": (x.get("Time") or {}).get("time") or x["status"]} for x in r["Results"][:3]],
+                "move": {str(v): old[k] - v for k, v in new.items() if k in old}}
+    raise ValueError("žádný výsledek")
+
+
+def motogp_result():
+    y = dt.datetime.now(TZ).year
+    seasons = {s["year"]: s["id"] for s in get(f"{MOTOGP}/v1/results/seasons").json()}
+    for yy in (y, y - 1):
+        ev = [e for e in get(f"{MOTOGP}/v1/results/events?seasonUuid={seasons[yy]}&isFinished=true").json() if not e.get("test")] if yy in seasons else []
+        if not ev:
+            continue
+        e = max(ev, key=lambda z: z["date_end"])
+        cat = next(c["id"] for c in get(f"{MOTOGP}/v1/results/categories?eventUuid={e['id']}").json() if c["name"].startswith("MotoGP"))
+        ses = {s["type"]: s for s in get(f"{MOTOGP}/v1/results/sessions?eventUuid={e['id']}&categoryUuid={cat}").json()}
+        res = {k: get(f"{MOTOGP}/v1/results/session/{ses[k]['id']}/classification").json()["classification"] for k in ("RAC", "SPR") if k in ses}
+        rows = get(f"{MOTOGP}/v2/results/world-standings?season={seasons[yy]}&category={cat}&type=rider").json()["classification"]["rider"]
+        short = lambda n: n.split(" ", 1)[-1]
+        got = {}
+        for part in res.values():
+            for x in part:
+                got[x["rider"]["full_name"]] = got.get(x["rider"]["full_name"], 0) + (x.get("points") or 0)
+        before = sorted(rows, key=lambda x: (-(x["points"] - got.get(x["rider"]["full_name"], 0)), x["position"]))
+        old = {x["rider"]["full_name"]: i + 1 for i, x in enumerate(before)}
+        return {"year": yy, "name": pretty(e["name"]), "end": ses["RAC"]["date"],
+                "top": [{"name": short(x["rider"]["full_name"]), "gap": x["time"] if x["position"] == 1 else "+" + x["gap"]["first"]}
+                        for x in res["RAC"] if x.get("position") in (1, 2, 3)],
+                "move": {str(x["position"]): old[x["rider"]["full_name"]] - x["position"] for x in rows}}
+    raise ValueError("žádný výsledek")
+
+
+# ---------- výstrahy ČHMÚ ----------
+ORP = "6221"                                    # Židlochovice, pod ně patří Hrušovany u Brna
+BEZ_VYSTRAHY = re.compile(r"^Žádn|[Vv]ýhled|ozón|prach|oxid|požár|smog", re.I)
+
+
+def alerts():
+    import xml.etree.ElementTree as ET
+    n = {"c": "urn:oasis:names:tc:emergency:cap:1.2"}
+    out = []
+    for i in ET.fromstring(get("https://vystrahy-cr.chmi.cz/data/XOCZ50_OKPR.xml").content).findall("c:info", n):
+        event = i.findtext("c:event", "", n)
+        if i.findtext("c:language", "", n) != "cs" or BEZ_VYSTRAHY.search(event) or not any(v.text == ORP for v in i.iterfind(".//c:geocode/c:value", n)):
+            continue
+        out.append({"event": event, "level": {"Moderate": 1, "Severe": 2, "Extreme": 3}.get(i.findtext("c:severity", "", n), 0),
+                    "from": i.findtext("c:onset", None, n), "to": i.findtext("c:expires", None, n)})
+    return out
+
+
 # ---------- Slunce (výpočet, nic se nestahuje) ----------
 def sun(day):
     """Východ a západ slunce v Hrušovanech, přesnost zhruba na minutu."""
@@ -461,7 +527,7 @@ def apply_board(g, us, m, base, start, now):
     """Doplní k zápasu živý stav, nebo konečný výsledek dřív, než ho má web klubu. base = šance před zápasem."""
     g["ch"] = percent(base)
     if m and m["status"] == "live":
-        g["live"] = m["score"]
+        g["live"], g["phase"] = m["score"], m["phase"]
         lead = m["score"][us] - m["score"][1 - us]
         g["ch"] = percent(hockey_live(base, lead, hockey_left(m, start, now)))
     elif m and m["status"] == "po zápase" and not g["score"]:
