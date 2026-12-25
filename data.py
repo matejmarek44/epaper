@@ -1,5 +1,5 @@
 """Stahování dat. Když zdroj vypadne, použije se poslední uložená verze z cache/."""
-import datetime as dt, html, json, math, re, sys, time
+import datetime as dt, html, json, math, os, re, sys, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import requests
@@ -370,3 +370,131 @@ def news():
     if not out:
         raise ValueError("žádné zprávy")
     return sorted(out, key=lambda n: n["t"], reverse=True)
+
+
+# ---------- teplota doma (čidlo v displeji, přes export Živého obrazu) ----------
+def indoor():
+    """Klíč je jen v GitHub Secrets jako EXPORT_KEY. Bez něj se teplota prostě neukáže."""
+    key = os.environ.get("EXPORT_KEY", "").strip()
+    if not key:
+        return None
+    try:
+        j = get(f"https://out.zivyobraz.eu/?export_key={key}&epapers=json").json()
+        rows = j.get("epapers", j) if isinstance(j, dict) else j
+        for r in rows.values() if isinstance(rows, dict) else rows:
+            if isinstance(r, dict) and r.get("temperature") not in (None, ""):
+                return float(str(r["temperature"]).replace(",", "."))
+        print("[doma] export neobsahuje teplotu", file=sys.stderr)
+    except Exception as e:                     # text chyby by obsahoval klíč, proto jen její druh
+        print(f"[doma] {type(e).__name__}", file=sys.stderr)
+    return None
+
+
+# ---------- Rolex 24 At Daytona ----------
+ET = ZoneInfo("America/New_York")
+DAYTONA = {                                    # na další ročník stačí přepsat tenhle blok
+    "rocnik": 65, "start": "2027-01-30T13:40", "konec": "2027-01-31T13:40", "testy": ("2027-01-23", "2027-01-24"),
+    "program": [("2027-01-28T09:55", "Trénink 1"), ("2027-01-28T14:10", "Kvalifikace"), ("2027-01-28T18:15", "Trénink 2"),
+                ("2027-01-29T11:05", "Trénink 3"), ("2027-01-30T13:40", "Start závodu"), ("2027-01-31T13:40", "Cíl")],
+    "tridy": [("GTP", 9, "Porsche Penske"), ("LMP2", 14, "CrowdStrike"), ("GTD Pro", 15, "P. Miller BMW"), ("GTD", 23, "Winward Merc.")],
+    "info": ["61 aut, okruh 5,73 km", "Verstappen: GTD Pro, č. 03", "zdarma na YouTube IMSA"]}
+
+
+def et(s):
+    return dt.datetime.fromisoformat(s).replace(tzinfo=ET).astimezone(TZ)
+
+
+class AlKamel:
+    """Malý klient veřejné živé časomíry livetiming.alkamelsystems.com (Meteor/DDP přes websocket)."""
+    def __init__(self):
+        import random, string, websocket
+        from urllib.parse import urlparse
+        proxy = urlparse(os.environ.get("HTTPS_PROXY", ""))
+        opt = dict(http_proxy_host=proxy.hostname, http_proxy_port=proxy.port, proxy_type="http") if proxy.hostname else {}
+        ca = os.environ.get("SSL_CERT_FILE")
+        rid = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
+        self.ws = websocket.create_connection(f"wss://livetiming.alkamelsystems.com/sockjs/{random.randint(100, 999)}/{rid}/websocket",
+                                              timeout=10, sslopt={"ca_certs": ca} if ca else {}, **opt)
+        self.d, self.done, self.n = {}, set(), 0
+        self.wait({"connected"})
+
+    def send(self, m):
+        self.ws.send(json.dumps([json.dumps(m)]))
+
+    def wait(self, ids, limit=15):
+        end = time.time() + limit
+        while not ids <= self.done and time.time() < end:
+            f = self.ws.recv()
+            if f == "o":
+                self.send({"msg": "connect", "version": "1", "support": ["1", "pre2", "pre1"]})
+            for raw in json.loads(f[1:]) if f[:1] == "a" else []:
+                m = json.loads(raw)
+                kind = m.get("msg")
+                if kind == "ping":
+                    self.send({"msg": "pong", "id": m.get("id")})
+                elif kind == "connected":
+                    self.done.add("connected")
+                elif kind == "ready":
+                    self.done |= set(m["subs"])
+                elif kind == "nosub":
+                    self.done.add(m["id"])
+                elif kind == "added":
+                    self.d.setdefault(m["collection"], {})[m["id"]] = m.get("fields", {})
+                elif kind == "changed":
+                    doc = self.d.setdefault(m["collection"], {}).setdefault(m["id"], {})
+                    for path, v in (m.get("fields") or {}).items():
+                        *up, last = path.split(".")
+                        o = doc
+                        for k in up:
+                            o = o.setdefault(k, {})
+                        o[last] = v
+
+    def sub(self, *what):
+        ids = set()
+        for name, params in what:
+            self.n += 1
+            ids.add(str(self.n))
+            self.send({"msg": "sub", "id": str(self.n), "name": name, "params": params})
+        self.wait(ids)
+
+    def one(self, name):
+        return next(iter(self.d.get(name, {}).values()), {})
+
+
+def parse_race(entry, table, status, weather):
+    """Tři nejlepší z každé třídy: kola, zastávky a kdo právě řídí."""
+    classes = {}
+    for r in table.values():
+        if not isinstance(r, dict):
+            continue
+        c = (r.get("data") or "").split(";")
+        if len(c) < 9 or not c[1].strip():
+            continue
+        e = entry.get(c[1].strip(), {})
+        name = f"{(e.get('firstname') or ' ')[0]}. {e.get('lastname') or ''}".strip(". ") or "?"
+        classes.setdefault(r.get("class") or e.get("class") or "?", []).append(
+            {"num": c[1].strip(), "pos": int(c[3] or 999), "laps": int(c[4] or 0), "pits": int(c[5] or 0), "t": int(c[7] or 0),
+             "box": c[8] == "BOX", "out": c[2] != "CLASSIFIED", "car": e.get("vehicle") or "", "driver": name, "total": r.get("elapsedTime") or 0})
+    if not classes:
+        raise ValueError("časomíra je prázdná")
+    if not status.get("startTime"):
+        raise ValueError("závod ještě neodstartoval")
+    return {"classes": {k: sorted(v, key=lambda x: x["pos"])[:3] for k, v in classes.items()}, "flag": status.get("currentFlag"),
+            "finished": bool(status.get("isFinished")), "start": status.get("startTime") or 0, "length": status.get("finalTime") or 86400,
+            "stopped": status.get("stoppedSeconds") or 0, "air": weather.get("ambientTemperature")}
+
+
+def daytona_race():
+    a = AlKamel()
+    try:
+        a.sub(("livetimingFeed", ["imsa"]))
+        a.sub(("sessionInfo", [a.one("feeds").get("sessions", [])]))
+        s = next((x for x in a.d.get("session_info", {}).values() if x["info"].get("type") == "RACE"
+                  and "WEATHERTECH" in (x["info"].get("champName") or "").upper()), None)
+        if not s:
+            raise ValueError("závod teď v časomíře není")
+        a.sub(*((n, [s["session"]]) for n in ("entry", "sessionStatus", "standings", "weather")))
+        return parse_race(a.one("session_entry").get("entry", {}), a.one("standings").get("standings", {}).get("standings", {}),
+                          a.one("session_status").get("status", {}), a.one("weather").get("weather", {}))
+    finally:
+        a.ws.close()

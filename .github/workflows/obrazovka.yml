@@ -26,6 +26,8 @@ jobs:
           restore-keys: data-
       - run: pip install -q -r requirements.txt
       - name: Vykreslit
+        env:
+          EXPORT_KEY: ${{ secrets.EXPORT_KEY }}   # teplota z čidla displeje, když chybí, nic se neděje
         run: python obrazovka.py
       - name: Uložit obrázek do větve obraz
         run: bash nahraj.sh

@@ -165,7 +165,7 @@ def dny(n):
 
 
 # ---------- panely ----------
-def p_date(now):
+def p_date(now, home=None):
     d.rectangle([0, 0, 219, 131], fill=0)
     big = F(104, "Bold")
     w = T(14, 88, str(now.day), big, 1)
@@ -174,6 +174,8 @@ def p_date(now):
     T(x, 66, str(now.year), F(23, "Medium"), 1)
     T(x, 88, f"{now.isocalendar()[1]}. týden", F(17, "Medium"), 1)
     T(14, 120, DNY[now.weekday()], F(28, "Bold"), 1)
+    if home is not None:
+        T(208, 105, f"doma {home:.1f}°".replace(".", ","), F(19, "Bold"), 1, "rs")
     T(208, 120, f"stav {hm(now)}", F(17, "Medium"), 1, "rs")
 
 
@@ -524,6 +526,117 @@ def p_moto(cal, st, pl, now):
     table(236, 220, "Jezdci MotoGP", f"po {len(past)}. závodě" if left else f"konec {st['year']}", st["riders"])
 
 
+TRIDY = {"GTDPRO": "GTD Pro", "GTD PRO": "GTD Pro"}
+VLAJKY = {"GF": "zelená", "YF": "žlutá", "FCY": "žlutá na celé trati", "SC": "safety car", "RF": "červená vlajka", "CH": "cíl"}
+
+
+def daytona_when(now):
+    """None mimo dobu Daytony, jinak "pred" nebo "zavod" (konečné výsledky zůstanou do 9 h ráno)."""
+    a, b = data.et(data.DAYTONA["start"]), data.et(data.DAYTONA["konec"])
+    if now >= (b + dt.timedelta(days=1)).replace(hour=9, minute=0) or now < a - dt.timedelta(days=30):
+        return None
+    return "zavod" if now >= a else "pred"
+
+
+def p_daytona_info(now, live_missing=False):
+    D = data.DAYTONA
+    a, b = data.et(D["start"]), data.et(D["konec"])
+    x = 14
+    if logo("daytona", 14, 194, 87, 109, "lm"):
+        x = 118
+    T(x, 162, "Rolex 24 At Daytona", F(30, "Bold"))
+    T(x, 184, f"{D['rocnik']}. ročník, 24 hodin v Daytoně", F(18, "SemiBold"))
+    T(x, 206, f"{DN[a.weekday()]} {a.day}. {a.month}. {hm(a)} až {DN[b.weekday()]} {b.day}. {b.month}. {hm(b)}", F(18, "Medium"))
+    left = a - now
+    s = ("závod běží, pořadí zatím není k dispozici" if live_missing else
+         f"start {dny((a.date() - now.date()).days)}" if left > dt.timedelta(hours=30) else
+         f"start za {int(left.total_seconds() // 3600)} h {int(left.total_seconds() % 3600 // 60)} min")
+    f = F(20, "Bold")
+    d.rectangle([x, 218, x + d.textlength(s, font=f) + 16, 243], fill=0)
+    T(x + 8, 238, s, f, 1)
+    d.line([14, 256, 456, 256], fill=0)
+    T(14, 276, "Program, náš čas", F(18, "Bold"))
+    nxt = next((t for t, _ in D["program"] if data.et(t) > now), None)
+    for i, (t, name) in enumerate(D["program"]):
+        y, z = 299 + i * 21, data.et(t)
+        if t == nxt:
+            d.rectangle([14, y - 16, 226, y + 4], fill=0)
+        c = 1 if t == nxt else 0
+        T(18, y, f"{DN[z.weekday()]} {z.day}. {z.month}.", F(17, "Medium"), c)
+        T(118, y, hm(z), F(18, "Bold"), c, "rs")
+        T(126, y, name, F(17, "Bold" if t == nxt or "závod" in name else "SemiBold"), c)
+    d.line([234, 262, 234, 412], fill=0)
+    x = 244
+    T(x, 276, "Třída", F(16, "Bold"))
+    T(x + 86, 276, "aut", F(16, "Bold"), a="rs")
+    T(x + 96, 276, "vítěz 2026", F(16, "Bold"))
+    for i, (k, n, w) in enumerate(D["tridy"]):
+        y = 297 + i * 19
+        T(x, y, k, F(17, "SemiBold"))
+        T(x + 86, y, str(n), F(17, "Bold"), a="rs")
+        T(x + 96, y, *shrink(w, 17, "Medium", 116))
+    d.line([x, 360, 456, 360], fill=0)
+    r1, r2 = (dt.date.fromisoformat(t) for t in D["testy"])
+    info = ([f"testy na trati {r1.day}. a {r2.day}. {r2.month}."] if now.date() <= r2 else D["info"][:1]) + D["info"][1:]
+    for i, t in enumerate(info):
+        T(x, 377 + i * 17, *shrink(t, 16, "Medium", 212))
+
+
+def p_daytona_race(r, now, age=0):
+    """Průběžné pořadí: tři nejlepší z každé třídy, kdo jede, kola a zastávky."""
+    T(14, 158, "Rolex 24 At Daytona", F(26, "Bold"))
+    el = now.timestamp() - r["start"]
+    left = max(0, r["length"] - el)
+    if r["finished"]:
+        s = "konečné výsledky"
+    else:
+        s = f"zbývá {int(left // 3600)} h {int(left % 3600 // 60):02} min"
+        if r["flag"] in VLAJKY and r["flag"] != "GF":
+            s = f"{VLAJKY[r['flag']]}, {s}"
+        if age > 20:                            # časomíra neodpovídá: přiznat, z kdy pořadí je
+            s = "stav v " + hm(now - dt.timedelta(minutes=age))
+    T(456, 157, *shrink(s, 19, "Bold", 215), a="rs")
+    y = 176
+    for xx, t, a in ((70, "č.", "ls"), (104, "auto", "ls"), (228, "naposledy jel" if r["finished"] else "právě řídí", "ls"), (376, "kol", "rs"), (412, "boxy", "rs"), (456, "ztráta", "rs")):
+        T(xx, y, t, F(14, "Medium"), a=a)
+    order = ["GTP", "LMP2", "GTDPRO", "GTD PRO", "GTD"]
+    cls = sorted(r["classes"].items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 9)[:4]
+    for i, (k, cars) in enumerate(cls):
+        top = 181 + i * 59
+        d.rectangle([14, top, 62, top + 55], fill=0)
+        words = TRIDY.get(k, k).split(" ")
+        for j, w in enumerate(words):
+            T(38, top + (33 if len(words) == 1 else 25 + j * 18), *shrink(w, 18, "Bold", 44), 1, "ms")
+        lead = cars[0]
+        for j, c in enumerate(cars):
+            y = top + 15 + j * 19
+            w = "Bold" if j == 0 else "SemiBold"
+            T(70, y, c["num"], F(17, "Bold"))
+            T(104, y, *shrink(auto(c["car"]), 17, w, 118))
+            T(228, y, *shrink(c["driver"], 17, w, 112))
+            T(376, y, str(c["laps"]), F(17, "Bold"), a="rs")
+            T(412, y, str(c["pits"]), F(17, "SemiBold"), a="rs")
+            n = lead["laps"] - c["laps"]
+            sec = (c["total"] - lead["total"] if r["finished"] else c["t"] - lead["t"]) / 1000
+            gap = "stojí" if c["out"] else "v boxu" if c["box"] and not r["finished"] else "" if j == 0 else \
+                f"+{n} {'kolo' if n == 1 else 'kola' if n < 5 else 'kol'}" if n > 0 else f"+{sec:.0f} s" if 0 < sec < 600 else ""
+            T(456, y, gap, F(15, "Medium"), a="rs")
+        if i:
+            d.line([66, top - 3, 456, top - 3], fill=0)
+
+
+def auto(v):
+    """Porsche 911 GT3 R (992) -> Porsche 911"""
+    v = " ".join(v.replace("(", " (").split())
+    for k, z in (("ORECA", "Oreca 07"), ("CORVETTE", "Corvette"), ("MUSTANG", "Ford Mustang"), ("MERCEDES", "Mercedes-AMG"), ("911", "Porsche 911"),
+                 ("963", "Porsche 963"), ("M4", "BMW M4"), ("M HYBRID", "BMW M Hybrid"), ("VALKYRIE", "Aston Valkyrie"), ("VANTAGE", "Aston Vantage"),
+                 ("CADILLAC", "Cadillac"), ("296", "Ferrari 296"), ("LAMBORGHINI", "Lamborghini"), ("MCLAREN", "McLaren"), ("LEXUS", "Lexus"),
+                 ("GR GT", "Toyota GR GT"), ("ACURA", "Acura")):
+        if k in v.upper():
+            return z
+    return v
+
+
 def p_kometa_wide(gs, tab, now):
     """Pravá půlka během MS v šipkách: výsledek, forma, tabulka a program."""
     x, xr = 414, 786
@@ -665,8 +778,11 @@ def main():
     dday, dms = darts_day(ms, now)
     tab, _ = data.cached("tabulka", data.kometa_table, 4) if dms else (None, None)
     pl = data.premier(now.date())
-    for fn, a in ((p_date, (now,)), (p_weather, (wx, now)), (p_news, (ns, now)),
+    day24 = None if dms else daytona_when(now)
+    race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
+    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now)), (p_news, (ns, now)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
+                    ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), (p_kometa, (ko, now))) if day24 else
                     ((p_f1, (cal, off, st, now)), (p_moto, (mcal, mst, pl, now)), (p_kometa, (ko, now))))):
         try:
             fn(*a)
@@ -678,7 +794,8 @@ def main():
     if dms:
         d.rectangle([399, 132, 400, 417], fill=0)
     else:
-        d.rectangle([0, 297, 470, 298], fill=0)
+        if not day24:
+            d.rectangle([0, 297, 470, 298], fill=0)
         d.rectangle([470, 132, 471, 417], fill=0)
     d.rectangle([0, 417, W, 418], fill=0)
     out = HERE / "out"
