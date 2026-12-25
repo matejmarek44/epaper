@@ -772,7 +772,7 @@ def p_kometa(gs, now, tab=None):
         y, gd, w = (270 + i * 28 if big else 294 + i * 28), dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
         T(x, y, "hraje se" if g.get("live") else dny((gd - now.date()).days), F(20, "Bold" if i == 0 else "Medium"))
         T(x + 131, y, "{}:{}".format(*g["live"]) if g.get("live") else g["time"] or "?", F(20, "Bold" if i == 0 else "Medium"), a="rs")
-        T(x + 142, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]), 22, w, 84 if tab else 114))
+        T(x + 142, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]), 22, w, 76 if tab else 114))
         ch = g.get("ch") or data.chance_kometa(tab, V_TABULCE.get(g["opp_short"]), g["home"])
         T(xr, y, ("doma" if g["home"] else "venku") + (f" {ch} %" if ch is not None else ""), F(16, "Medium"), a="rs")
 
