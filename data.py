@@ -77,7 +77,7 @@ def f1_calendar():
         except requests.HTTPError:
             continue
         out += [{"name": r["name"], "gp": r["sessions"].get("gp") or r["sessions"].get("race"),
-                 "round": r["round"], "year": yy, "sessions": r["sessions"]}
+                 "round": r["round"], "year": yy, "sessions": r["sessions"], "pos": [r.get("latitude"), r.get("longitude")]}
                 for r in j["races"] if not r.get("canceled")]
     out = [r for r in out if r["gp"]]
     if not out:
@@ -138,6 +138,9 @@ def f1_names():
 MOTOGP = "https://api.motogp.pulselive.com/motogp"
 
 
+MISTO = {"France": [47.951, .208], "Indonesia": [-8.896, 116.306]}   # MotoGP u nich uvádí špatnou polohu
+
+
 def motogp_calendar():
     y, out = dt.datetime.now(TZ).year, []
     for yy in (y, y + 1):
@@ -149,6 +152,7 @@ def motogp_calendar():
                 if (b.get("category") or {}).get("acronym") == "MGP" and b.get("type") == "SESSION":
                     ses.setdefault(b["shortname"], dt.datetime.strptime(b["date_start"], "%Y-%m-%dT%H:%M:%S%z").isoformat())
             out.append({"name": pretty(e["name"]), "round": e["sequence"], "year": yy, "sessions": ses,
+                        "pos": MISTO.get(e["circuit"]["country"], [float(e["circuit"].get(k) or 0) for k in ("lat", "lng")]),
                         "from": e["date_start"][:10], "to": e["date_end"][:10]})
     if not out:
         raise ValueError("prázdný kalendář MotoGP")
@@ -219,6 +223,55 @@ def motogp_result():
                         for x in res["RAC"] if x.get("position") in (1, 2, 3)],
                 "move": {str(x["position"]): old[x["rider"]["full_name"]] - x["position"] for x in rows}}
     raise ValueError("žádný výsledek")
+
+
+# ---------- startovní rošt, živý závod MotoGP a počasí na trati ----------
+def f1_grid(year, rnd):
+    r = get(f"https://api.jolpi.ca/ergast/f1/{year}/{rnd}/qualifying.json?limit=5").json()["MRData"]["RaceTable"]["Races"]
+    if not r:
+        raise ValueError("kvalifikace ještě není")
+    return [{"name": q["Driver"]["familyName"], "time": q.get("Q3") or q.get("Q2") or q.get("Q1") or ""} for q in r[0]["QualifyingResults"][:5]]
+
+
+def motogp_grid(day):
+    """První řady po kvalifikaci víkendu, který končí dnem day."""
+    year = int(day[:4])
+    season = next(s["id"] for s in get(f"{MOTOGP}/v1/results/seasons").json() if s["year"] == year)
+    ev = next(e for e in get(f"{MOTOGP}/v1/results/events?seasonUuid={season}").json() if not e.get("test") and e["date_end"][:10] == day)
+    cat = next(c["id"] for c in get(f"{MOTOGP}/v1/results/categories?eventUuid={ev['id']}").json() if c["name"].startswith("MotoGP"))
+    q2 = next(s for s in get(f"{MOTOGP}/v1/results/sessions?eventUuid={ev['id']}&categoryUuid={cat}").json()
+              if s["type"] == "Q" and s["number"] == 2 and s["status"] == "FINISHED")
+    rows = get(f"{MOTOGP}/v1/results/session/{q2['id']}/classification").json()["classification"]
+    return [{"name": r["rider"]["full_name"].split(" ", 1)[-1], "time": (r.get("best_lap") or {}).get("time", "").lstrip("0")} for r in rows[:5]]
+
+
+def parse_motogp_live(j):
+    h = j["head"]
+    if h.get("category") != "MotoGP" or h.get("session_shortname") not in ("RAC", "SPR"):
+        raise ValueError("závod MotoGP teď nejede")
+    rows = sorted(j["rider"].values(), key=lambda r: r["order"])
+    lap = max((r.get("last_lap") or 0 for r in rows), default=0)
+    return {"sprint": h["session_shortname"] == "SPR", "done": h.get("session_status_id") == "F", "laps": h.get("num_laps") or 0, "lap": lap,
+            "top": [{"name": r["rider_surname"].title(), "gap": r["gap_first"], "out": r.get("status_name") not in ("CL", None)} for r in rows[:10]]}
+
+
+def motogp_live():
+    return parse_motogp_live(get(f"{MOTOGP}/v1/timing-gateway/livetiming-lite").json())
+
+
+def track_weather(lat, lon, when):
+    """Teplota a déšť v místě a čase závodu. Dál než asi 9 dní předpověď není."""
+    t0 = dt.datetime.fromisoformat(when)
+    rows = get(f"https://api.met.no/weatherapi/locationforecast/2.0/compact?lat={lat:.3f}&lon={lon:.3f}").json()["properties"]["timeseries"]
+    p = min(rows, key=lambda r: abs((dt.datetime.fromisoformat(r["time"]) - t0).total_seconds()))
+    h = p["data"].get("next_1_hours") or p["data"].get("next_6_hours")
+    if not h or abs((dt.datetime.fromisoformat(p["time"]) - t0).total_seconds()) > 4 * 3600:
+        raise ValueError("předpověď ještě není")
+    return {"temp": p["data"]["instant"]["details"]["air_temperature"], "rain": h["details"].get("precipitation_amount", 0)}
+
+
+def nameday(day):
+    return get(f"https://svatkyapi.cz/api/day/{day}").json()["name"]
 
 
 # ---------- výstrahy ČHMÚ ----------

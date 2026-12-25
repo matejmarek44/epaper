@@ -165,13 +165,16 @@ def dny(n):
 
 
 # ---------- panely ----------
-def p_date(now, home=None):
+def p_date(now, home=None, name=None):
     d.rectangle([0, 0, 219, 131], fill=0)
     big = F(104, "Bold")
     w = T(14, 88, str(now.day), big, 1)
     x = 14 + w + 12
     T(x, 40, MES[now.month - 1], F(23, "SemiBold"), 1)
-    T(x, 66, str(now.year), F(23, "Medium"), 1)
+    if name:                                     # svátek místo roku
+        T(x, 65, *shrink(name, 20, "Medium", 212 - x), 1)
+    else:
+        T(x, 66, str(now.year), F(23, "Medium"), 1)
     T(x, 88, f"{now.isocalendar()[1]}. týden", F(17, "Medium"), 1)
     T(14, 120, DNY[now.weekday()], F(28, "Bold"), 1)
     if home is not None:
@@ -212,6 +215,8 @@ def p_weather(w, now):
         T(236, 91, span, F(17))
         T(236, 108, wind, F(17, "Medium"))
         T(236, 125, sun, F(16, "Medium"))
+    if now.hour >= 18 and not wet and tomorrow(w, now):
+        return
     x0, step = 414, 48
     for i, h in enumerate(nxt):
         x = x0 + i * step + step // 2 - 8
@@ -223,6 +228,31 @@ def p_weather(w, now):
     else:
         for i, line in enumerate(wrap(forecast_talk(w, now), F(16, "Medium"), 376)[:2]):
             T(x0 + 2, 106 + i * 18, line, F(16, "Medium"))
+
+
+def tomorrow(w, now):
+    """Večer místo hodin zítřek: ráno, odpoledne, večer. Vrací False, když předpověď nestačí."""
+    day = now.date() + dt.timedelta(days=1)
+    hs = {ts(h["t"]).hour: h for h in w if ts(h["t"]).date() == day}
+    if not all(k in hs for k in (7, 14, 20)):
+        return False
+    for i, (k, s) in enumerate(((7, "zítra ráno"), (14, "odpoledne"), (20, "večer"))):
+        x = 414 + i * 128
+        T(x + 60, 22, s, F(18, "SemiBold"), a="ms")
+        icon(x + 32, 57, 44, hs[k]["icon"])
+        T(x + 62, 71, f"{round(hs[k]['temp'])}°".replace("-", "−"), F(38, "Bold"))
+        if i:
+            d.line([x - 2, 14, x - 2, 82], fill=0)
+    t, r = [h["temp"] for h in hs.values()], sum(h["rain"] for h in hs.values())
+    snow = sum(h["rain"] for h in hs.values() if "snow" in h["icon"])
+    s = f"Zítra {round(min(t))}° až {round(max(t))}°, ".replace("-", "−")
+    s += "beze srážek." if r < .2 else f"sníh asi {mm(snow)} cm." if snow > r / 2 else f"naprší {mm(r)} mm."
+    T(416, 106, s, F(18, "Bold"))
+    gust = round(max(h["wind"] for h in hs.values()) * 3.6)
+    late = next((h for k, h in sorted(hs.items()) if h["rain"] >= .1), None)
+    s = f"Srážky začnou kolem {ts(late['t']).hour}. hodiny." if late and ts(late["t"]).hour > 5 else "Počítejte s větrem." if gust >= 32 else f"Vítr do {gust} km/h."
+    T(416, 125, s, F(16, "Medium"))
+    return True
 
 
 def mm(v):
@@ -561,6 +591,39 @@ def circuit(kind, key, x, y, w, h):
     return True
 
 
+def live_race(x, top, r):
+    """Během závodu celá půlka: kolo a prvních deset."""
+    xr = x + 372
+    d.line([x, top, xr, top], fill=0)
+    d.rectangle([x, top + 6, xr, top + 31], fill=0)
+    s = "Sprint" if r["sprint"] else "Závod"
+    s += ", konečné pořadí" if r["done"] else f" živě, kolo {r['lap']}" + (f" z {r['laps']}" if r["laps"] else "")
+    T(x + 186, top + 25, s, F(21, "Bold"), 1, "ms")
+    for i, p in enumerate(r["top"][:10]):
+        xx, y = x + (i // 5) * 194, top + 60 + (i % 5) * 35
+        gap = "mimo" if p["out"] else "" if i == 0 else "+" + p["gap"].lstrip("+").replace(".", ",")
+        T(xx + 26, y, f"{i + 1}.", F(22, "Bold"), a="rs")
+        T(xx + 178, y, gap, F(16, "Medium"), a="rs")
+        T(xx + 32, y, *shrink(p["name"], 23, "Bold" if i < 3 else "SemiBold", 140 - d.textlength(gap, font=F(16, "Medium"))))
+        if i % 5 < 4:
+            d.line([xx, y + 10, xx + 178, y + 10], fill=0)
+
+
+def extras(kind, wk, race, quali, grid, now):
+    """Rošt po kvalifikaci, počasí na trati (do 8 dnů) a u MotoGP živé pořadí."""
+    if not wk or not race:
+        return wk
+    key = f"{wk['year']}_{wk['round']}"
+    if quali and ts(quali) + dt.timedelta(hours=1) < now < ts(race):
+        wk["grid"] = data.cached(f"rost_{kind}_{key}", grid, 15)[0]
+    if now < ts(race) < now + dt.timedelta(days=8) and all(wk.get("pos") or [None]):
+        wk["air"] = data.cached(f"trat_{kind}_{key}", lambda: data.track_weather(*wk["pos"], race), 60)[0]
+    if kind == "motogp" and any(dt.timedelta(minutes=-5) < now - ts(wk["sessions"][k]) < dt.timedelta(minutes=75) for k in ("RAC", "SPR") if k in wk["sessions"]):
+        r, age = data.cached("motogp_zive", data.motogp_live, 1)
+        wk["live"] = r if r and age < 15 else None
+    return wk
+
+
 def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now):
     """Půlka displeje pro F1 nebo MotoGP: víkend, minulý závod, příští závod a dvě pořadí."""
     w, x2, xr, top = 372, x + 198, x + 372, 199
@@ -578,6 +641,11 @@ def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now)
         for i, line in enumerate(lines[:2]):
             T(x, (175 if len(lines) == 1 else 171) + i * 16, line, F(size, "Bold"))
         T(x, top - 6, f"{wk['round']}. závod, {span(wk['a'], wk['b'])}", F(16, "Medium"))
+        if wk.get("air"):
+            wet = wk["air"]["rain"]
+            T(full, top - 6, f"závod {round(wk['air']['temp'])}°, {'déšť' if wet >= .3 else 'sucho'}".replace("-", "−"), F(16, "Bold"), a="rs")
+        if wk.get("live"):
+            return live_race(x, top, wk["live"])
         ses = sorted((ts(t), names[k]) for k, t in wk["sessions"].items() if k in names)
         if not ses:
             empty(x, top + 25, "Časy zatím", "nejsou vypsané.")
@@ -595,6 +663,14 @@ def motor_half(x, mark, title, wk, names, after, res, res_name, tabs, note, now)
         T(x, 224, "Program teď není k dispozici.", F(17, "Medium"))
     d.line([x, top, xr, top], fill=0)
     d.line([x + 189, top + 5, x + 189, 411], fill=0)
+    if wk and wk.get("grid"):                    # po kvalifikaci startovní rošt místo minulého závodu
+        T(x2, top + 18, "Startovní rošt", F(17, "Bold"))
+        for i, r in enumerate(wk["grid"][:4]):
+            y = top + 37 + i * (18 if top < 205 else 17)
+            T(x2 + 16, y, f"{i + 1}.", F(17, "Bold"), a="rs")
+            T(xr, y, r["time"].replace(".", ","), F(15, "Medium"), a="rs")
+            T(x2 + 22, y, *shrink(r["name"], 18, "Bold" if i == 0 else "SemiBold", 146 - d.textlength(r["time"], font=F(15, "Medium"))))
+        res, after = None, ""
     if res:
         T(x2, top + 18, *shrink("Minule: " + res_name, 17, "Bold", 174))
         for i, r in enumerate(res["top"][:3]):
@@ -634,6 +710,7 @@ def p_f1_half(cal, off, st, now, res):
         return t[0], t[-1]
     nxt = [r for r in cal or [] if ts(r["gp"]) + dt.timedelta(hours=2) > now]
     wk = dict(nxt[0], key=nxt[0]["name"], name=name(nxt[0]), a=days(nxt[0])[0], b=days(nxt[0])[1]) if nxt else None
+    wk = extras("f1", wk, wk and wk["gp"], wk and wk["sessions"].get("qualifying"), lambda: data.f1_grid(wk["year"], wk["round"]), now)
     after = f"{GP.get(nxt[1]['name'], nxt[1]['name'])}, {span(*days(nxt[1]))}" if len(nxt) > 1 else ""
     done = st and cal and not [r for r in cal if r["year"] == st["year"] and ts(r["gp"]) > now]
     motor_half(14, "f1", "Formule 1", wk, RELACE, after, res, GP.get(res["name"], res["name"]) if res else "",
@@ -651,6 +728,7 @@ def p_moto_half(cal, st, now, res):
         return MGP.get(place(n), place(n))
     nxt = [r for r in cal or [] if (ts(r["sessions"]["RAC"]) + dt.timedelta(hours=1) > now if "RAC" in r["sessions"] else day(r["to"]) >= now.date())]
     wk = dict(nxt[0], key=place(nxt[0]["name"]), a=day(nxt[0]["from"]), b=day(nxt[0]["to"])) if nxt else None
+    wk = extras("motogp", wk, wk and wk["sessions"].get("RAC"), wk and wk["sessions"].get("Q1"), lambda: data.motogp_grid(wk["to"]), now)
     after = f"{short(nxt[1]['name'])}, {span(day(nxt[1]['from']), day(nxt[1]['to']))}" if len(nxt) > 1 else ""
     past = [r for r in cal or [] if st and r["year"] == st["year"] and day(r["to"]) < now.date()]
     left = [r for r in cal or [] if st and r["year"] == st["year"] and day(r["to"]) >= now.date()]
@@ -1070,7 +1148,7 @@ def main():
         hockey = (p_ms_hokej, (cz, now))
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
-    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now)), (p_news, (ns, now, al)),
+    for fn, a in ((p_date, (now, data.indoor(), data.cached(f"svatek_{now:%m-%d}", lambda: data.nameday(f"{now:%Y-%m-%d}"), 24 * 60)[0])), (p_weather, (wx, now)), (p_news, (ns, now, al)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
                     ((p_f1_half, (cal, off, st, now, f1r)), (p_moto_half, (mcal, mst, now, mgr))) if halves(now) and not day24 else
