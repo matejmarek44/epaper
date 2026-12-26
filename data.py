@@ -2,6 +2,8 @@
 import datetime as dt, html, json, math, os, re, sys, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from urllib.parse import urlencode
+
 import requests
 
 TZ = ZoneInfo("Europe/Prague")
@@ -721,12 +723,47 @@ BALAST = re.compile(r"kvíz|statisti|galeri|zpátky v čase|v histori|hlášk|ta
 
 # (název, adresa, True = celý web je o F1; jinak se berou jen titulky, které F1 jasně zmiňují)
 ZDROJE = [("F1sport", "https://f1sport.auto.cz/rss", True), ("iDNES", "https://servis.idnes.cz/rss.aspx?c=formule", True), ("GPF1", "https://gpf1.cz/feed", True),
-          ("Sport.cz", "https://www.sport.cz/rss", False), ("ČT sport", "https://sport.ceskatelevize.cz/rss", False)]
+          ("Sport.cz", "https://www.sport.cz/rss", False), ("ČT sport", "https://sport.ceskatelevize.cz/rss", False),
+          ("iDNES", "https://servis.idnes.cz/rss.aspx?c=motorsport", False)]
+GOOGLE = ['MotoGP when:10d', 'Salač Moto2 when:30d', 'Moto2 when:21d', '"Formule 2" when:30d']      # český přehled Zpráv Google
+WEBY = {"MotoGPsport.cz", "iDNES.cz", "ČT sport", "Sport.cz", "Motorkáři.cz", "TN.cz", "Aktuálně.cz", "Deník.cz", "České noviny", "Centrum.cz", "iSport.cz",
+        "iROZHLAS", "Motohouse", "F1sport.cz", "Formule.cz", "GPF1.cz", "https://svetformule.cz/", "Vše o SPORTU", "Livesport"}
 JE_F1 = re.compile(r"\bF1\b|formul[ei] 1|Verstappen|Hamilton|Leclerc|Antonelli|Piastri|Norris|Red Bull Racing|McLaren", re.I)
 # velká novinka: hotová věc (podpis, odchod, nový šéf, trest...), ne názor nebo spekulace
-VELKA = re.compile(r"podeps|podepís|prodlouž|přestup|oficiáln|potvrdil|potvrzen|přichází o|končí|skončil|odchází|odešel|opouští|opustil|vyhodil|propustil"
+VELKA = re.compile(r"podeps|podepís|prodlouž|přestup(uje|il)|bude (od příštího roku )?(jezdit|závodit)|míří .*do královské|oficiáln|potvrdil|potvrzen|přichází o|končí|skončil|odchází|odešel|opouští|opustil|vyhodil|propustil"
                    r"|nahradí|novým šéfem|nový šéf|nový pilot|novým pilotem|posil|diskvalif|zrušen|zemřel|vážn[áě] nehod|vstoupí do F1|mistrem světa", re.I)
 NAZOR = re.compile(r"\?|\bby(ch)?\b|podle |naznač|spekul|údajně|možn|prý|říká|tvrdí|vzpomín|hodnotí|myslí|věří|chce|mohl|kdyby|přestáv", re.I)
+
+
+def topic(t):
+    """f2 = F2, Moto2 a všechno o Salačovi, motogp = MotoGP, jinak F1. Přestup z Moto2 do MotoGP patří k MotoGP."""
+    if re.search(r"do královské|v královské", t):
+        return "motogp"
+    if re.search(r"Salač|\bČech\b.*MotoGP", t):
+        return "f2"
+    if re.search(r"MotoGP|Moto GP|M[aá]rquez|Bagnai|Quartarar|Bezzecchi|Ducati|Aprili|Trackhouse", t) and not re.search(r"Ferrari|\bF1\b", t):
+        return "motogp"
+    if re.search(r"Moto ?2|\bF2\b|[Ff]ormul\w+ 2\b", t) and not re.search(r"12\. tým", t):
+        return "f2"
+    return "f1"
+
+
+def google_news():
+    """Titulky o MotoGP, Moto2 a F2 jen z vybraných českých webů."""
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    out = {}
+    for q in GOOGLE:
+        page = get("https://news.google.com/rss/search?" + urlencode({"q": q, "hl": "cs", "gl": "CZ", "ceid": "CZ:cs"}))
+        for it in ET.fromstring(page.content).iter("item"):
+            src, title = it.findtext("source") or "", " ".join(html.unescape(it.findtext("title") or "").replace("™", "").split())
+            title = title.removesuffix(f" - {src}").strip()
+            if src in WEBY and topic(title) != "f1" and not BALAST.search(title) and not MOTO_BALAST.search(title):
+                out[title] = {"t": parsedate_to_datetime(it.findtext("pubDate")).astimezone(TZ).isoformat(), "title": title, "src": [src]}
+    return list(out.values())
+
+
+MOTO_BALAST = re.compile(r"Abraham|\bTV\b|sledovat|stream|galerie|epizod|shrnutí|vstupen|superbik|program |brad pitt|kurz", re.I)
 
 
 def stems(t):
@@ -742,18 +779,20 @@ def news():
         try:
             for it in ET.fromstring(get(url).content).iter("item"):
                 title = " ".join(html.unescape(it.findtext("title") or "").split())
-                if not title or BALAST.search(title) or not only and not JE_F1.search(title) or not it.findtext("pubDate"):
+                if not title or BALAST.search(title) or not only and not JE_F1.search(title) and topic(title) == "f1" or not it.findtext("pubDate"):
                     continue
                 t = parsedate_to_datetime(it.findtext("pubDate"))
                 t = t if t.tzinfo else t.replace(tzinfo=TZ)
                 raw.append({"t": t.astimezone(TZ).isoformat(), "title": title, "src": [src]})
         except (requests.RequestException, ET.ParseError, ValueError, TypeError) as e:
             print(f"[zpravy {src}] {type(e).__name__}", file=sys.stderr)      # jeden mrtvý zdroj nevadí
+    raw = [n for n in raw if topic(n["title"]) == "f1" or not MOTO_BALAST.search(n["title"])]
+    raw += cached("zpravy_google", google_news, 30)[0] or []      # když Google vypadne, platí poslední stažené
     out = []
     for n in sorted(raw, key=lambda n: dt.datetime.fromisoformat(n["t"])):
         a, t = stems(n["title"]), dt.datetime.fromisoformat(n["t"])
         same = next((o for o in out if n["src"][0] not in o["src"] and abs((t - dt.datetime.fromisoformat(o["t"])).total_seconds()) < 36 * 3600
-                     and len(a & stems(o["title"])) >= max(2, .4 * min(len(a), len(stems(o["title"]))))), None)
+                     and len(a & stems(o["title"])) >= max(2, (.4 if topic(n["title"]) == "f1" else .3) * min(len(a), len(stems(o["title"]))))), None)
         if same:
             same["src"].append(n["src"][0])
         else:
@@ -762,6 +801,7 @@ def news():
         raise ValueError("žádné zprávy")
     for n in out:
         n["trh"] = bool(TRH.search(n["title"]))
+        n["cat"] = topic(n["title"])
         n["big"] = bool(VELKA.search(n["title"])) and not NAZOR.search(n["title"])
     return sorted(out, key=lambda n: dt.datetime.fromisoformat(n["t"]), reverse=True)
 

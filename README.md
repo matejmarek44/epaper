@@ -26,7 +26,7 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 - MS v hokeji (jen Česko) se ukáže místo Komety, jakmile Kometa dohraje sezonu (10 dní bez dalšího vypsaného zápasu, nejpozději 5. května). Zmizí ráno po finále. Zápasy jsou z hokej.cz, nastavení je v `data.py` v `MS_HOKEJ`.
 - Když Kometa hraje, je v černém rámečku živé skóre místo minulého zápasu.
 - Od konce závodu F1 nebo MotoGP do úterní půlnoci je místo programu top 3 a posuny v šampionátu.
-- Výstrahy ČHMÚ (jen pro ORP Židlochovice, `ORP` v `data.py`) zaberou horní řádek u faktu, když platí nebo začnou do 24 hodin.
+- Výstrahy ČHMÚ (jen pro ORP Židlochovice, `ORP` v `data.py`) zaberou horní řádek zpráv, když platí nebo začnou do 24 hodin.
 - Od 31. 5. 2027 9:00 (po MS v hokeji) hokej zmizí a F1 s MotoGP mají každá půlku. Datum je v `obrazovka.py` ve funkci `halves`.
 - Náčrtky okruhů jsou v `okruhy.json` podle názvu závodu. Okruh, který tam není (zatím Adelaide v MotoGP), se nenakreslí.
 - Počasí ukazuje 5 hodin dopředu a vedle další 3 dny (nejvyšší/nejnižší teplota a srážky). Když denní předpověď chybí, je tam 8 hodin.
@@ -38,9 +38,8 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
   - Na novou sezonu přepiš v `data.py` blok `ELH`. Když živá data vypadnou, použije se odhad podle tabulky.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
-- Dole: když jsou zajímavé zprávy F1 (přestupy, smlouvy a změny v týmech do 2 dnů, ostatní do 12 hodin), jsou tam dvě zprávy a pod nimi řádek s faktem. Jinak jen velký fakt.
-- Zprávy jsou z F1sport.cz, iDNES, GPF1, Sport.cz a ČT sport (`ZDROJE` v `data.py`) a střídají se po půl hodině. Velká novinka je podtržená a drží nahoře 2 dny.
-- Fakt se mění každých 5 minut. Je jich 407 ve `fakty.json`, spočítané z databáze Jolpica do konce sezony 2026.
+- Dole jsou tři zprávy: F1, F2 nebo Moto2 (hlavně Salač) a MotoGP. Střídají se po půl hodině. Velká novinka z F1 nebo MotoGP (podpis, přestup, odchod) je na 2 dny podtržená místo F2/Moto2.
+- Zdroje zpráv: F1sport.cz, iDNES, GPF1, Sport.cz, ČT sport a český přehled Zpráv Google omezený na weby z `WEBY` v `data.py`.
 - U zápasů Komety a šipek je odpočet: do 24 hodin v hodinách, jinak ve dnech.
 - Plán je každých 5 minut, GitHub ale běhy občas zpozdí nebo vynechá. Čas posledního překreslení je vlevo nahoře („stav“).
 - Když některý zdroj vypadne, zůstanou poslední známá data.

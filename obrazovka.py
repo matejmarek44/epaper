@@ -1,5 +1,5 @@
 """Vykreslí černobílou obrazovku 800 x 480 pro e-paper do out/obrazovka.png."""
-import datetime as dt, json, math, os, random, re, sys
+import datetime as dt, json, math, os, re, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import data
@@ -1073,64 +1073,60 @@ def alert_text(a, n, now):
     return s + (f" (a další {n - 1})" if n > 1 else "")
 
 
-FAKTY = json.loads((HERE / "fakty.json").read_text(encoding="utf-8"))
+# staré příběhy a okrajové věci se u F1 vynechávají
+NUDA = re.compile(r"Schumacher|Senn[ay]\b|Laud[ay]\b|Irvine|Academy|legend|vzpomín|kdysi|tehdy", re.I)
 
 
-def fact(now, room=None):
-    """Každých 5 minut jiný fakt. Pořadí je zamíchané a nic se neopakuje, dokud se nevystřídají všechny.
-    Do jednoho řádku se vybírají jen fakty, které se tam celé vejdou."""
-    fit_ = [f for f in FAKTY if not room or d.textlength(f, font=F(15, "Medium")) <= room]
-    k = int(now.timestamp() // 300)
-    order = list(range(len(fit_)))
-    random.Random(k // len(fit_)).shuffle(order)
-    return fit_[order[k % len(fit_)]]
-
-
-# staré příběhy a okrajové věci nejsou důvod schovat velký fakt
-NUDA = re.compile(r"Schumacher|Senn[ay]|Laud[ay]|Irvine|Academy|legend|vzpomín|kdysi|tehdy", re.I)
-
-
-def pick_news(ns, now, k):
-    """Zajímavé zprávy: přestupy, smlouvy a změny v týmech do 2 dnů, ostatní do 12 hodin. Velká novinka drží nahoře, zbytek se střídá po půl hodině."""
+def pick_news(ns, now, alert=False):
+    """Řádky: F1, pak F2/Moto2 (hlavně Salač), pak MotoGP. Velká novinka z F1 nebo MotoGP nahradí prostřední řádek. Střídá se po půl hodině."""
     old = lambda n: now - ts(n["t"])
-    ns = [n for n in ns or [] if dt.timedelta(0) <= old(n) < dt.timedelta(days=2) and (n["big"] or n["trh"] or len(n["src"]) > 1 or old(n) < dt.timedelta(hours=12) and not NUDA.search(n["title"]))]
-    keep = [n for n in ns if n["big"]][:1]
-    if len(keep) < k:
-        keep += [n for n in ns if n not in keep and old(n) < dt.timedelta(hours=3)][:1]
-    pool, free = [n for n in ns if n not in keep], k - len(keep)
-    start = int(now.timestamp() // 1800) * free
-    more = [pool[(start + i) % len(pool)] for i in range(min(free, len(pool)))]
-    return sorted(keep + more, key=lambda n: (not n["big"], -ts(n["t"]).timestamp()))
+    ns = [n for n in ns or [] if dt.timedelta(0) <= old(n) < dt.timedelta(days=45)
+          and d.textlength(n["title"], font=F(14, "Bold")) <= W - 60 - 176]      # jen titulky, které se vejdou celé
+    slot = int(now.timestamp() // 1800)
+    big = next((n for n in ns if n["big"] and n["cat"] in ("f1", "motogp") and old(n) < dt.timedelta(days=2)), None)
+
+    def turn(cat, days, most):
+        pool = [n for n in ns if n["cat"] == cat and n is not big and not (cat == "f1" and NUDA.search(n["title"]))]
+        new = [n for n in pool if old(n) < dt.timedelta(hours=3)]
+        if new:                                  # úplně čerstvá zpráva hned a aspoň 3 hodiny
+            return new[0]
+        if cat == "f2":                          # Salač a ostatní na střídačku
+            mine = [n for n in pool if "Salač" in n["title"]][:3]
+            rest = [n for n in pool if n not in mine and old(n) < dt.timedelta(days=days)][:3]
+            both = [x for p in zip(mine, rest) for x in p] + mine[len(rest):] + rest[len(mine):]
+            return both[slot % len(both)] if both else None
+        fresh_ = [n for n in pool if old(n) < dt.timedelta(days=days)][:most] or pool[:1]
+        return fresh_[slot % len(fresh_)] if fresh_ else None
+    rows = [turn("f1", 3, 12), big or turn("f2", 21, 3), turn("motogp", 5, 6)]
+    if alert:                                    # výstraha bere jeden řádek
+        rows = [big, rows[2] if big["cat"] == "f1" else rows[0]] if big else [rows[0], rows[2]]
+    return [(n, n is big) for n in rows if n]
 
 
-def p_bottom(ns, now, al=None):
-    """Dole: když jsou zajímavé zprávy, dvě zprávy a pod nimi řádek s faktem, jinak jen velký fakt."""
-    a, count = alert_now(al, now)
-    pick = pick_news(ns, now, 1 if a else 2)
-    if not pick:
-        return p_fact(now, al)
+def p_news(ns, now, al=None):
     d.rectangle([0, 419, 105, H], fill=0)
     T(14, 446, "Zprávy", F(24, "Bold"), 1)
-    T(14, 469, "ze světa F1", F(17, "Medium"), 1)
-    y = 436
+    T(14, 469, "F1 a MotoGP", F(16, "Medium"), 1)
+    a, count = alert_now(al, now)
     if a:
         alert_strip(a, count, now)
-        y = 455
-    for i, n in enumerate(pick):
-        t = ts(n["t"])
-        yy, age = y + i * 19, (now.date() - t.date()).days
+    pick = pick_news(ns, now, bool(a))
+    if not pick:
+        return empty(120, 458, "Zprávy teď nejsou k dispozici.")
+    for i, (n, big) in enumerate(pick):
+        y, t = (457 if a else 437) + i * 19, ts(n["t"])
+        tag = {"f1": "F1", "motogp": "MotoGP"}.get(n["cat"]) or ("F2" if re.search(r"\bF2\b|ormul\w+ 2", n["title"]) else "Moto2")
+        T(116, y, tag, F(16, "Bold"))
+        age = (now.date() - t.date()).days
         if now - t < dt.timedelta(hours=4):
-            d.rectangle([118, yy - 14, 160, yy + 3], fill=0)
-            T(139, yy, "NOVÉ", F(15, "Bold"), 1, "ms")
+            d.rectangle([W - 48, y - 14, W - 8, y + 3], fill=0)
+            T(W - 28, y, "NOVÉ", F(14, "Bold"), 1, "ms")
         else:
-            T(118, yy, "dnes" if age <= 0 else "včera" if age == 1 else f"{t.day}. {t.month}.", F(16, "Medium"))
-        s, f = shrink(n["title"], 18, "Bold" if n["trh"] or n["big"] else "Medium", 620)
-        T(168, yy, s, f)
-        if n["big"]:                             # velká novinka je podtržená
-            d.line([168, yy + 3, 168 + d.textlength(s, font=f), yy + 3], fill=0)
-    d.line([118, 460, W - 12, 460], fill=0)
-    T(118, 475, "fakt", F(16, "Bold"))
-    T(168, 475, *shrink(fact(now, 620), 17, "Medium", 620))
+            T(W - 8, y, "dnes" if age <= 0 else "včera" if age == 1 else f"{t.day}. {t.month}.", F(14, "Medium"), a="rs")
+        s, f = shrink(n["title"], 18, "Bold" if big else "Medium", W - 60 - 176)
+        T(176, y, s, f)
+        if big:                                  # velká novinka je podtržená
+            d.line([176, y + 3, 176 + d.textlength(s, font=f), y + 3], fill=0)
 
 
 def alert_strip(a, count, now):
@@ -1138,25 +1134,6 @@ def alert_strip(a, count, now):
     d.polygon([(118, 438), (138, 438), (128, 422)], fill=1)
     T(128, 437, "!", F(14, "Bold"), 0, "ms")
     T(146, 437, *shrink("Výstraha: " + alert_text(a, count, now), 18, "Bold", 640), 1)
-
-
-def p_fact(now, al=None):
-    d.rectangle([0, 419, 105, H], fill=0)
-    T(52, 446, "F1 fakt", F(24, "Bold"), 1, "ms")
-    T(52, 468, "do konce 2026", F(14, "Medium"), 1, "ms")
-    a, count = alert_now(al, now)
-    if a:                                        # výstraha ČHMÚ zabere horní řádek, fakt je pod ní menší
-        alert_strip(a, count, now)
-    s, room = fact(now), W - 12 - 120
-    for size in range(18 if a else 25, 14, -1):
-        lines = wrap(s, F(size, "SemiBold"), room)
-        if len(lines) <= 2:
-            break
-    top, h = (442, 36) if a else (420, 60)
-    step = size + (1 if a else 4)
-    y0 = top + (h - step * len(lines)) / 2 + size * .84
-    for i, line in enumerate(lines[:2]):
-        T(120, round(y0 + i * step), line, F(size, "SemiBold"))
 
 
 KRATCE = {"PCE": "Pardubice", "MBL": "Ml. Boleslav", "SPA": "Sparta", "CEB": "Budějovice", "PLZ": "Plzeň",
@@ -1200,7 +1177,7 @@ def main():
         hockey = (p_ms_hokej, (cz, now))
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
-    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_bottom, (data.cached("zpravy2", data.news, 4)[0], now, al)),
+    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_news, (data.cached("zpravy3", data.news, 10)[0], now, al)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
                     ((p_f1_half, (cal, off, st, now, f1r)), (p_moto_half, (mcal, mst, now, mgr))) if halves(now) and not day24 else
