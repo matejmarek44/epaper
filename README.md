@@ -29,6 +29,8 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 - Výstrahy ČHMÚ (jen pro ORP Židlochovice, `ORP` v `data.py`) zaberou první řádek zpráv, když platí nebo začnou do 24 hodin.
 - Od 31. 5. 2027 9:00 (po MS v hokeji) hokej zmizí a F1 s MotoGP mají každá půlku. Datum je v `obrazovka.py` ve funkci `halves`.
 - Náčrtky okruhů jsou v `okruhy.json` podle názvu závodu. Okruh, který tam není (zatím Adelaide v MotoGP), se nenakreslí.
+- Počasí ukazuje 5 hodin dopředu a vedle další 3 dny (nejvyšší/nejnižší teplota a srážky). Když denní předpověď chybí, je tam 8 hodin.
+- Po kvalifikaci F1 nebo MotoGP se ukáže začátek roštu (pořadí z kvalifikace, bez trestů). Zhruba týden před závodem je u data i počasí na trati.
 - Procenta u zápasů jsou vlastní odhad šance na výhru, ne kurzy sázkovek. Přepočítávají se při každém běhu:
   - Kometa: síla týmů po každém zápase extraligy (vyladěno na třech sezonách), domácí led, před zápasem chybějící stálí hráči ze sestavy, při zápase skóre a zbývající čas.
   - Šipky: žebříček PDC, při zápase stav na sety a legy.
