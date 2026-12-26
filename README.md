@@ -38,7 +38,9 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
   - Na novou sezonu přepiš v `data.py` blok `ELH`. Když živá data vypadnou, použije se odhad podle tabulky.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
-- Dole je každých 5 minut jiný fakt o F1 ze `fakty.json` (407 faktů spočítaných z databáze Jolpica, stav do konce sezony 2026). Neopakují se, dokud se nevystřídají všechny.
+- Dole: když jsou zajímavé zprávy F1 (přestupy, smlouvy a změny v týmech do 2 dnů, ostatní do 12 hodin), jsou tam dvě zprávy a pod nimi řádek s faktem. Jinak jen velký fakt.
+- Zprávy jsou z F1sport.cz, iDNES, GPF1, Sport.cz a ČT sport (`ZDROJE` v `data.py`) a střídají se po půl hodině. Velká novinka je podtržená a drží nahoře 2 dny.
+- Fakt se mění každých 5 minut. Je jich 407 ve `fakty.json`, spočítané z databáze Jolpica do konce sezony 2026.
 - U zápasů Komety a šipek je odpočet: do 24 hodin v hodinách, jinak ve dnech.
 - Plán je každých 5 minut, GitHub ale běhy občas zpozdí nebo vynechá. Čas posledního překreslení je vlevo nahoře („stav“).
 - Když některý zdroj vypadne, zůstanou poslední známá data.

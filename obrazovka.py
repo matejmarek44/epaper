@@ -1076,12 +1076,68 @@ def alert_text(a, n, now):
 FAKTY = json.loads((HERE / "fakty.json").read_text(encoding="utf-8"))
 
 
-def fact(now):
-    """Každých 5 minut jiný fakt. Pořadí je zamíchané a nic se neopakuje, dokud se nevystřídají všechny."""
+def fact(now, room=None):
+    """Každých 5 minut jiný fakt. Pořadí je zamíchané a nic se neopakuje, dokud se nevystřídají všechny.
+    Do jednoho řádku se vybírají jen fakty, které se tam celé vejdou."""
+    fit_ = [f for f in FAKTY if not room or d.textlength(f, font=F(15, "Medium")) <= room]
     k = int(now.timestamp() // 300)
-    order = list(range(len(FAKTY)))
-    random.Random(k // len(FAKTY)).shuffle(order)
-    return FAKTY[order[k % len(FAKTY)]]
+    order = list(range(len(fit_)))
+    random.Random(k // len(fit_)).shuffle(order)
+    return fit_[order[k % len(fit_)]]
+
+
+# staré příběhy a okrajové věci nejsou důvod schovat velký fakt
+NUDA = re.compile(r"Schumacher|Senn[ay]|Laud[ay]|Irvine|Academy|legend|vzpomín|kdysi|tehdy", re.I)
+
+
+def pick_news(ns, now, k):
+    """Zajímavé zprávy: přestupy, smlouvy a změny v týmech do 2 dnů, ostatní do 12 hodin. Velká novinka drží nahoře, zbytek se střídá po půl hodině."""
+    old = lambda n: now - ts(n["t"])
+    ns = [n for n in ns or [] if dt.timedelta(0) <= old(n) < dt.timedelta(days=2) and (n["big"] or n["trh"] or len(n["src"]) > 1 or old(n) < dt.timedelta(hours=12) and not NUDA.search(n["title"]))]
+    keep = [n for n in ns if n["big"]][:1]
+    if len(keep) < k:
+        keep += [n for n in ns if n not in keep and old(n) < dt.timedelta(hours=3)][:1]
+    pool, free = [n for n in ns if n not in keep], k - len(keep)
+    start = int(now.timestamp() // 1800) * free
+    more = [pool[(start + i) % len(pool)] for i in range(min(free, len(pool)))]
+    return sorted(keep + more, key=lambda n: (not n["big"], -ts(n["t"]).timestamp()))
+
+
+def p_bottom(ns, now, al=None):
+    """Dole: když jsou zajímavé zprávy, dvě zprávy a pod nimi řádek s faktem, jinak jen velký fakt."""
+    a, count = alert_now(al, now)
+    pick = pick_news(ns, now, 1 if a else 2)
+    if not pick:
+        return p_fact(now, al)
+    d.rectangle([0, 419, 105, H], fill=0)
+    T(14, 446, "Zprávy", F(24, "Bold"), 1)
+    T(14, 469, "ze světa F1", F(17, "Medium"), 1)
+    y = 436
+    if a:
+        alert_strip(a, count, now)
+        y = 455
+    for i, n in enumerate(pick):
+        t = ts(n["t"])
+        yy, age = y + i * 19, (now.date() - t.date()).days
+        if now - t < dt.timedelta(hours=4):
+            d.rectangle([118, yy - 14, 160, yy + 3], fill=0)
+            T(139, yy, "NOVÉ", F(15, "Bold"), 1, "ms")
+        else:
+            T(118, yy, "dnes" if age <= 0 else "včera" if age == 1 else f"{t.day}. {t.month}.", F(16, "Medium"))
+        s, f = shrink(n["title"], 18, "Bold" if n["trh"] or n["big"] else "Medium", 620)
+        T(168, yy, s, f)
+        if n["big"]:                             # velká novinka je podtržená
+            d.line([168, yy + 3, 168 + d.textlength(s, font=f), yy + 3], fill=0)
+    d.line([118, 460, W - 12, 460], fill=0)
+    T(118, 475, "fakt", F(16, "Bold"))
+    T(168, 475, *shrink(fact(now, 620), 17, "Medium", 620))
+
+
+def alert_strip(a, count, now):
+    d.rectangle([110, 421, W - 5, 440], fill=0)
+    d.polygon([(118, 438), (138, 438), (128, 422)], fill=1)
+    T(128, 437, "!", F(14, "Bold"), 0, "ms")
+    T(146, 437, *shrink("Výstraha: " + alert_text(a, count, now), 18, "Bold", 640), 1)
 
 
 def p_fact(now, al=None):
@@ -1090,10 +1146,7 @@ def p_fact(now, al=None):
     T(52, 468, "do konce 2026", F(14, "Medium"), 1, "ms")
     a, count = alert_now(al, now)
     if a:                                        # výstraha ČHMÚ zabere horní řádek, fakt je pod ní menší
-        d.rectangle([110, 421, W - 5, 440], fill=0)
-        d.polygon([(118, 438), (138, 438), (128, 422)], fill=1)
-        T(128, 437, "!", F(14, "Bold"), 0, "ms")
-        T(146, 437, *shrink("Výstraha: " + alert_text(a, count, now), 18, "Bold", 640), 1)
+        alert_strip(a, count, now)
     s, room = fact(now), W - 12 - 120
     for size in range(18 if a else 25, 14, -1):
         lines = wrap(s, F(size, "SemiBold"), room)
@@ -1147,7 +1200,7 @@ def main():
         hockey = (p_ms_hokej, (cz, now))
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
-    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_fact, (now, al)),
+    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_bottom, (data.cached("zpravy2", data.news, 4)[0], now, al)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
                     ((p_f1_half, (cal, off, st, now, f1r)), (p_moto_half, (mcal, mst, now, mgr))) if halves(now) and not day24 else
