@@ -716,21 +716,54 @@ def live_darts(ms, now):
 TRH = re.compile(r"smlouv|kontrakt|podeps|podpis|podepíš|prodlouž|přestup|angaž|konč[íi](?!cí)|konec |odchá|odejde|odchod|opust|opouš|nahrad|nástup"
                  r"|vyhod|vyhaz|propust|jedná|nabíd|šéf|setrv|zůst|posil|míří|zamíř|přich[áa]z|potvrdil|oficiáln|sestav", re.I)
 BALAST = re.compile(r"kvíz|statisti|galeri|zpátky v čase|v histori|hlášk|tabulk|pondělník|redaktorů|čtenářů|anket|rekord"
-                    r"|podcast|soutěž|největších|rozlosov|demoliční", re.I)
+                    r"|podcast|soutěž|největších|rozlosov|demoliční|kurzy|hodnocení|pořadí monopostů|proč mají|program a výsledky|výsledky závodního|česká stopa|přehled", re.I)
+
+
+# (název, adresa, True = celý web je o F1; jinak se berou jen titulky, které F1 jasně zmiňují)
+ZDROJE = [("F1sport", "https://f1sport.auto.cz/rss", True), ("iDNES", "https://servis.idnes.cz/rss.aspx?c=formule", True), ("GPF1", "https://gpf1.cz/feed", True),
+          ("Sport.cz", "https://www.sport.cz/rss", False), ("ČT sport", "https://sport.ceskatelevize.cz/rss", False)]
+JE_F1 = re.compile(r"\bF1\b|formul[ei] 1|Verstappen|Hamilton|Leclerc|Antonelli|Piastri|Norris|Red Bull Racing|McLaren", re.I)
+# velká novinka: hotová věc (podpis, odchod, nový šéf, trest...), ne názor nebo spekulace
+VELKA = re.compile(r"podeps|podepís|prodlouž|přestup|oficiáln|potvrdil|potvrzen|přichází o|končí|skončil|odchází|odešel|opouští|opustil|vyhodil|propustil"
+                   r"|nahradí|novým šéfem|nový šéf|nový pilot|novým pilotem|posil|diskvalif|zrušen|zemřel|vážn[áě] nehod|vstoupí do F1|mistrem světa", re.I)
+NAZOR = re.compile(r"\?|\bby(ch)?\b|podle |naznač|spekul|údajně|možn|prý|říká|tvrdí|vzpomín|hodnotí|myslí|věří|chce|mohl|kdyby|přestáv", re.I)
+
+
+def stems(t):
+    return {w[:5].lower() for w in re.findall(r"\w{4,}", t) if w.lower() not in ("formule", "formuli", "sezony", "sezóny", "sezona")}
 
 
 def news():
+    """Titulky ze všech zdrojů. Stejná zpráva z více webů se spojí do jedné; víc webů = větší novinka."""
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
+    raw = []
+    for src, url, only in ZDROJE:
+        try:
+            for it in ET.fromstring(get(url).content).iter("item"):
+                title = " ".join(html.unescape(it.findtext("title") or "").split())
+                if not title or BALAST.search(title) or not only and not JE_F1.search(title) or not it.findtext("pubDate"):
+                    continue
+                t = parsedate_to_datetime(it.findtext("pubDate"))
+                t = t if t.tzinfo else t.replace(tzinfo=TZ)
+                raw.append({"t": t.astimezone(TZ).isoformat(), "title": title, "src": [src]})
+        except (requests.RequestException, ET.ParseError, ValueError, TypeError) as e:
+            print(f"[zpravy {src}] {type(e).__name__}", file=sys.stderr)      # jeden mrtvý zdroj nevadí
     out = []
-    for it in ET.fromstring(get("https://f1sport.auto.cz/rss").content).iter("item"):
-        title = " ".join((it.findtext("title") or "").split())
-        if title and not BALAST.search(title):
-            out.append({"t": parsedate_to_datetime(it.findtext("pubDate")).isoformat(), "title": title,
-                        "trh": bool(TRH.search(title))})
+    for n in sorted(raw, key=lambda n: dt.datetime.fromisoformat(n["t"])):
+        a, t = stems(n["title"]), dt.datetime.fromisoformat(n["t"])
+        same = next((o for o in out if n["src"][0] not in o["src"] and abs((t - dt.datetime.fromisoformat(o["t"])).total_seconds()) < 36 * 3600
+                     and len(a & stems(o["title"])) >= max(2, .4 * min(len(a), len(stems(o["title"]))))), None)
+        if same:
+            same["src"].append(n["src"][0])
+        else:
+            out.append(n)
     if not out:
         raise ValueError("žádné zprávy")
-    return sorted(out, key=lambda n: n["t"], reverse=True)
+    for n in out:
+        n["trh"] = bool(TRH.search(n["title"]))
+        n["big"] = bool(VELKA.search(n["title"])) and not NAZOR.search(n["title"])
+    return sorted(out, key=lambda n: dt.datetime.fromisoformat(n["t"]), reverse=True)
 
 
 # ---------- teplota doma (čidlo v displeji, přes export Živého obrazu) ----------

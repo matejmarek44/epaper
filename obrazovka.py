@@ -1054,6 +1054,20 @@ def alert_text(a, n, now):
     return s + (f" (a další {n - 1})" if n > 1 else "")
 
 
+def pick_news(ns, now, k):
+    """Velká novinka zůstává 2 dny nahoře, úplně čerstvá aspoň 3 hodiny, zbytek se střídá po půl hodině."""
+    old = lambda n: now - ts(n["t"])
+    keep = [n for n in ns if n.get("big") and old(n) < dt.timedelta(days=2)][:1]
+    keep += [n for n in ns if n not in keep and old(n) < dt.timedelta(hours=3)][:1]
+    rest = [n for n in ns if n not in keep]
+    pool = [n for n in rest if old(n) < dt.timedelta(days=3)][:15]
+    pool = pool if len(pool) >= 6 else rest[:6]
+    free = k - len(keep)
+    start = int(now.timestamp() // 1800) * free    # každou půl hodinu další v pořadí, po poslední zase od začátku
+    now_on = [pool[(start + i) % len(pool)] for i in range(min(free, len(pool)))]
+    return sorted(keep + now_on, key=lambda n: (not n.get("big") or n not in keep, -ts(n["t"]).timestamp()))
+
+
 def p_news(ns, now, al=None):
     d.rectangle([0, 419, 105, H], fill=0)
     T(14, 446, "Zprávy", F(24, "Bold"), 1)
@@ -1067,12 +1081,8 @@ def p_news(ns, now, al=None):
         T(146, 437, *shrink("Výstraha: " + alert_text(a, count, now), 18, "Bold", 640), 1)
     if not ns:
         return empty(120, 454, "Zprávy teď nejsou k dispozici.")
-    # nejdřív až dvě čerstvé zprávy o přestupech, smlouvách a změnách v týmech, zbytek nejnovější
-    pick = [n for n in ns if n["trh"] and now - ts(n["t"]) < dt.timedelta(days=4)][:2]
-    pick += [n for n in ns if n not in pick][:3 - len(pick)]
-    if a:
-        pick = pick[:2]
-    for i, n in enumerate(sorted(pick, key=lambda n: n["t"], reverse=True)):
+    pick = pick_news(ns, now, 2 if a else 3)
+    for i, n in enumerate(pick):
         y, t = (457 if a else 437) + i * 19, ts(n["t"])
         age = (now.date() - t.date()).days
         x = 118
@@ -1081,7 +1091,10 @@ def p_news(ns, now, al=None):
             T(x + 21, y, "NOVÉ", F(15, "Bold"), 1, "ms")
         else:
             T(x, y, "dnes" if age <= 0 else "včera" if age == 1 else f"{t.day}. {t.month}.", F(16, "Medium"))
-        T(x + 50, y, *shrink(n["title"], 18, "Bold" if n["trh"] else "Medium", 788 - x - 50))
+        s, f = shrink(n["title"], 18, "Bold" if n["trh"] or n.get("big") else "Medium", 788 - x - 50)
+        T(x + 50, y, s, f)
+        if n.get("big"):                         # velká novinka je podtržená
+            d.line([x + 50, y + 3, x + 50 + d.textlength(s, font=f), y + 3], fill=0)
 
 
 KRATCE = {"PCE": "Pardubice", "MBL": "Ml. Boleslav", "SPA": "Sparta", "CEB": "Budějovice", "PLZ": "Plzeň",
@@ -1100,7 +1113,7 @@ def main():
     mcal, _ = data.cached("motogp_vikendy", data.motogp_calendar, 6 * 60)
     mst, _ = data.cached("motogp_top5", data.motogp_standings, 15)
     ko, _ = data.cached("kometa", data.kometa, 4)
-    ns, _ = data.cached("zpravy", data.news, 4)
+    ns, _ = data.cached("zpravy2", data.news, 4)
     f1r, _ = data.cached("f1_vysledek", data.f1_result, 10)
     mgr, _ = data.cached("motogp_vysledek", data.motogp_result, 10)
     al, al_age = data.cached("vystrahy", data.alerts, 10)

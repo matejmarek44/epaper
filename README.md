@@ -38,7 +38,7 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
   - Na novou sezonu přepiš v `data.py` blok `ELH`. Když živá data vypadnou, použije se odhad podle tabulky.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
-- Zprávy jsou titulky z webu F1sport.cz. Čerstvé přestupy, smlouvy a změny v týmech mají přednost a jsou tučně. Štítek NOVÉ znamená méně než 4 hodiny.
+- Zprávy jsou titulky z F1sport.cz, iDNES, GPF1, Sport.cz a ČT sport (seznam `ZDROJE` v `data.py`). Střídají se každou půl hodinu. Velká novinka (podpis, odchod, nový šéf) je podtržená a zůstává nahoře 2 dny. Štítek NOVÉ znamená méně než 4 hodiny.
 - Plán je každých 5 minut, GitHub ale běhy občas zpozdí nebo vynechá. Čas posledního překreslení je vlevo nahoře („stav“).
 - Když některý zdroj vypadne, zůstanou poslední známá data.
 - Zápasy Komety se čtou z webu klubu. Kdyby web změnil vzhled, bude potřeba upravit `parse_kometa` v `data.py`.
