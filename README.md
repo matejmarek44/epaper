@@ -26,7 +26,7 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 - MS v hokeji (jen Česko) se ukáže místo Komety, jakmile Kometa dohraje sezonu (10 dní bez dalšího vypsaného zápasu, nejpozději 5. května). Zmizí ráno po finále. Zápasy jsou z hokej.cz, nastavení je v `data.py` v `MS_HOKEJ`.
 - Když Kometa hraje, je v černém rámečku živé skóre místo minulého zápasu.
 - Od konce závodu F1 nebo MotoGP do úterní půlnoci je místo programu top 3 a posuny v šampionátu.
-- Výstrahy ČHMÚ (jen pro ORP Židlochovice, `ORP` v `data.py`) zaberou první řádek zpráv, když platí nebo začnou do 24 hodin.
+- Výstrahy ČHMÚ (jen pro ORP Židlochovice, `ORP` v `data.py`) zaberou horní řádek u faktu, když platí nebo začnou do 24 hodin.
 - Od 31. 5. 2027 9:00 (po MS v hokeji) hokej zmizí a F1 s MotoGP mají každá půlku. Datum je v `obrazovka.py` ve funkci `halves`.
 - Náčrtky okruhů jsou v `okruhy.json` podle názvu závodu. Okruh, který tam není (zatím Adelaide v MotoGP), se nenakreslí.
 - Počasí ukazuje 5 hodin dopředu a vedle další 3 dny (nejvyšší/nejnižší teplota a srážky). Když denní předpověď chybí, je tam 8 hodin.
@@ -38,7 +38,8 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
   - Na novou sezonu přepiš v `data.py` blok `ELH`. Když živá data vypadnou, použije se odhad podle tabulky.
 - Východ a západ slunce se počítá pro Hrušovany u Brna.
 - Když má v příštích 8 hodinách pršet nebo sněžit, ukáže se graf srážek v mm. Jinak je tam hláška podle předpovědi. Hlášky jsou v `obrazovka.py` v `OBLOHA`. Centimetry sněhu jsou jen odhad (1 mm vody = asi 1 cm).
-- Zprávy jsou titulky z F1sport.cz, iDNES, GPF1, Sport.cz a ČT sport (seznam `ZDROJE` v `data.py`). Střídají se každou půl hodinu. Velká novinka (podpis, odchod, nový šéf) je podtržená a zůstává nahoře 2 dny. Štítek NOVÉ znamená méně než 4 hodiny.
+- Dole je každých 5 minut jiný fakt o F1 ze `fakty.json` (407 faktů spočítaných z databáze Jolpica, stav do konce sezony 2026). Neopakují se, dokud se nevystřídají všechny.
+- U zápasů Komety a šipek je odpočet: do 24 hodin v hodinách, jinak ve dnech.
 - Plán je každých 5 minut, GitHub ale běhy občas zpozdí nebo vynechá. Čas posledního překreslení je vlevo nahoře („stav“).
 - Když některý zdroj vypadne, zůstanou poslední známá data.
 - Zápasy Komety se čtou z webu klubu. Kdyby web změnil vzhled, bude potřeba upravit `parse_kometa` v `data.py`.
@@ -51,4 +52,4 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 
 Na Windows přidej `pip install tzdata`. Obrázek bude v `out/obrazovka.png`.
 
-Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, ČHMÚ (výstrahy), darts-championship.com, F1sport.cz, Al Kamel Systems (Daytona). Tvary okruhů: © přispěvatelé OpenStreetMap (ODbL) a bacinger/f1-circuits (MIT). Písmo Barlow (OFL).
+Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, ČHMÚ (výstrahy), darts-championship.com, Al Kamel Systems (Daytona). Tvary okruhů: © přispěvatelé OpenStreetMap (ODbL) a bacinger/f1-circuits (MIT). Písmo Barlow (OFL).

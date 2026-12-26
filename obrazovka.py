@@ -1,5 +1,5 @@
 """Vykreslí černobílou obrazovku 800 x 480 pro e-paper do out/obrazovka.png."""
-import datetime as dt, json, math, os, re, sys
+import datetime as dt, json, math, os, random, re, sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import data
@@ -154,6 +154,21 @@ def ts(s):
 def rel(day, today):
     n = (day - today).days
     return "dnes" if n == 0 else "zítra" if n == 1 else f"{DN[day.weekday()]} {day.day}. {day.month}."
+
+
+def za(day, clock, now):
+    """Odpočet: do 24 hodin v hodinách (poslední hodinu v minutách), jinak ve dnech."""
+    n = (day - now.date()).days
+    if clock:
+        h, m = map(int, clock.split(":"))
+        left = (dt.datetime(day.year, day.month, day.day, h, m, tzinfo=TZ) - now).total_seconds() / 60
+        if left <= 0:
+            return "začíná"
+        if left < 59.5:
+            return f"za {max(1, round(left))} min"
+        if left < 24 * 60:
+            return f"za {round(left / 60)} h"
+    return "dnes" if n <= 0 else "za 1 den" if n == 1 else dny(n)
 
 
 def hm(t):
@@ -474,7 +489,8 @@ def p_darts(all_ms, day, ms, now):
     """Levá půlka během MS: program dne s celými jmény, pod ním další program nebo poslední výsledky."""
     x, w = 14, 372
     T(x, 162, "MS v šipkách", F(30, "Bold"))
-    when = "včera" if day < now.date() else rel(day, now.date())
+    left = [m for m in ms if not m["score"] and ts(m["t"]) > now]
+    when = "včera" if day < now.date() else "dnes" if any(m["score"] or m.get("live") for m in ms) or not left else za(day, hm(ts(left[0]["t"])), now)
     rounds = " a ".join(dict.fromkeys(KOLA.get(m["round"], m["round"]) for m in ms))
     T(x + w, 152, f"{when}, {rounds}", F(18, "Bold"), a="rs")
     done = any(m["score"] for m in ms)
@@ -489,6 +505,9 @@ def p_darts(all_ms, day, ms, now):
         y, t = round(195 + i * step), ts(m["t"])
         if t != last:
             T(x + 42, y, hm(t), F(size, "Bold"), a="rs")
+            block = [n for n in ms if ts(n["t"]) == t]
+            if t > now and len(block) > 1:       # pod časem odpočet do začátku bloku
+                T(x + 42, y + step, *shrink(za(t.date(), hm(t), now).replace("za ", "" if t - now < dt.timedelta(hours=1) else "za "), 15, "Medium", 44), a="rs")
         last = t
         if not m["p1"] and not m["p2"]:
             T(cx, y, "soupeři zatím neznámí", F(size, "Medium"), a="ms")
@@ -518,7 +537,7 @@ def p_darts(all_ms, day, ms, now):
         return
     y = 339
     d.line([x, y - 5, x + w, y - 5], fill=0)
-    T(x, y + 12, ("Další program: " if done else "Poslední výsledky: ") + f"{rel(other, now.date())}, {KOLA.get(days[other][0]['round'], '')}", F(16, "Bold"))
+    T(x, y + 12, ("Další program: " if done else "Poslední výsledky: ") + f"{za(other, hm(ts(days[other][0]['t'])), now) if done else rel(other, now.date())}, {KOLA.get(days[other][0]['round'], '')}", F(16, "Bold"))
     known = [m for m in days[other] if m["p1"] or m["p2"]][:8]
     if not known:
         return T(x, y + 32, f"od {hm(ts(days[other][0]['t']))}, soupeři zatím neznámí", F(16, "Medium"))
@@ -869,7 +888,7 @@ def p_kometa_wide(gs, tab, now):
         T(686, 198, f"šance {lv['ch']} %", F(16, "Bold"), 1)
     elif past:
         T(632, 191, f"{g['score'][0]}:{g['score'][1]}", F(52, "Bold"), 1, "ms")
-        ex = {"pp": " v prodl.", "sn": " na nájezdy"}.get(g.get("extra"), "")
+        ex = {"pp": " v prodl.", "sn": ", nájezdy"}.get(g.get("extra"), "")
         T(686, 161, *shrink(("výhra" if won(g) else "prohra") + ex, 18, "Bold", 94), 1)
         T(686, 180, *shrink(("doma, " if g["home"] else "venku, ") + KRATCE.get(g["opp_short"], g["opp"]), 17, "SemiBold", 94), 1)
         T(686, 198, f"{DN[gd.weekday()]} {gd.day}. {gd.month}.", F(16, "Medium"), 1)
@@ -888,7 +907,7 @@ def p_kometa_wide(gs, tab, now):
         empty(x, 286, "zatím nejsou vypsané")
     for i, g in enumerate(nxt[:6]):
         y, gd, w = 285 + i * 25, dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
-        T(x, y, "hraje se" if g.get("live") else rel(gd, now.date()), F(17, "Bold" if i == 0 else "Medium"))
+        T(x, y, "hraje se" if g.get("live") else za(gd, g["time"], now), F(17, "Bold" if i == 0 else "Medium"))
         T(x + 107, y, "{}:{}".format(*g["live"]) if g.get("live") else g["time"] or "?", F(17, "Bold" if i == 0 else "Medium"), a="rs")
         T(x + 115, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]) + ("" if g["home"] else " (v)"), 18, w, 74 if tab else 106))
         ch = g.get("ch") or data.chance_kometa(tab, V_TABULCE.get(g["opp_short"]), g["home"])
@@ -1029,7 +1048,7 @@ def p_kometa(gs, now, tab=None):
         T(xr, 250, "šance na výhru", F(14, "Medium"), a="rs")
     for i, g in enumerate(nxt[:6 if big else 5]):
         y, gd, w = (270 + i * 28 if big else 294 + i * 28), dt.date.fromisoformat(g["date"]), "Bold" if i == 0 else "SemiBold"
-        T(x, y, "hraje se" if g.get("live") else dny((gd - now.date()).days), F(20, "Bold" if i == 0 else "Medium"))
+        T(x, y, "hraje se" if g.get("live") else za(gd, g["time"], now), F(20, "Bold" if i == 0 else "Medium"))
         T(x + 131, y, "{}:{}".format(*g["live"]) if g.get("live") else g["time"] or "?", F(20, "Bold" if i == 0 else "Medium"), a="rs")
         T(x + 142, y, *shrink(KRATCE.get(g["opp_short"], g["opp"]), 22, w, 76 if tab else 114))
         ch = g.get("ch") or data.chance_kometa(tab, V_TABULCE.get(g["opp_short"]), g["home"])
@@ -1054,47 +1073,37 @@ def alert_text(a, n, now):
     return s + (f" (a další {n - 1})" if n > 1 else "")
 
 
-def pick_news(ns, now, k):
-    """Velká novinka zůstává 2 dny nahoře, úplně čerstvá aspoň 3 hodiny, zbytek se střídá po půl hodině."""
-    old = lambda n: now - ts(n["t"])
-    keep = [n for n in ns if n.get("big") and old(n) < dt.timedelta(days=2)][:1]
-    keep += [n for n in ns if n not in keep and old(n) < dt.timedelta(hours=3)][:1]
-    rest = [n for n in ns if n not in keep]
-    pool = [n for n in rest if old(n) < dt.timedelta(days=3)][:15]
-    pool = pool if len(pool) >= 6 else rest[:6]
-    free = k - len(keep)
-    start = int(now.timestamp() // 1800) * free    # každou půl hodinu další v pořadí, po poslední zase od začátku
-    now_on = [pool[(start + i) % len(pool)] for i in range(min(free, len(pool)))]
-    return sorted(keep + now_on, key=lambda n: (not n.get("big") or n not in keep, -ts(n["t"]).timestamp()))
+FAKTY = json.loads((HERE / "fakty.json").read_text(encoding="utf-8"))
 
 
-def p_news(ns, now, al=None):
+def fact(now):
+    """Každých 5 minut jiný fakt. Pořadí je zamíchané a nic se neopakuje, dokud se nevystřídají všechny."""
+    k = int(now.timestamp() // 300)
+    order = list(range(len(FAKTY)))
+    random.Random(k // len(FAKTY)).shuffle(order)
+    return FAKTY[order[k % len(FAKTY)]]
+
+
+def p_fact(now, al=None):
     d.rectangle([0, 419, 105, H], fill=0)
-    T(14, 446, "Zprávy", F(24, "Bold"), 1)
-    T(14, 469, "ze světa F1", F(17, "Medium"), 1)
-    ns = [n for n in ns or [] if now - ts(n["t"]) < dt.timedelta(days=10)]
+    T(52, 446, "F1 fakt", F(24, "Bold"), 1, "ms")
+    T(52, 468, "do konce 2026", F(14, "Medium"), 1, "ms")
     a, count = alert_now(al, now)
-    if a:                                        # výstraha ČHMÚ zabere první řádek zpráv
+    if a:                                        # výstraha ČHMÚ zabere horní řádek, fakt je pod ní menší
         d.rectangle([110, 421, W - 5, 440], fill=0)
         d.polygon([(118, 438), (138, 438), (128, 422)], fill=1)
         T(128, 437, "!", F(14, "Bold"), 0, "ms")
         T(146, 437, *shrink("Výstraha: " + alert_text(a, count, now), 18, "Bold", 640), 1)
-    if not ns:
-        return empty(120, 454, "Zprávy teď nejsou k dispozici.")
-    pick = pick_news(ns, now, 2 if a else 3)
-    for i, n in enumerate(pick):
-        y, t = (457 if a else 437) + i * 19, ts(n["t"])
-        age = (now.date() - t.date()).days
-        x = 118
-        if now - t < dt.timedelta(hours=4):
-            d.rectangle([x, y - 14, x + 42, y + 3], fill=0)
-            T(x + 21, y, "NOVÉ", F(15, "Bold"), 1, "ms")
-        else:
-            T(x, y, "dnes" if age <= 0 else "včera" if age == 1 else f"{t.day}. {t.month}.", F(16, "Medium"))
-        s, f = shrink(n["title"], 18, "Bold" if n["trh"] or n.get("big") else "Medium", 788 - x - 50)
-        T(x + 50, y, s, f)
-        if n.get("big"):                         # velká novinka je podtržená
-            d.line([x + 50, y + 3, x + 50 + d.textlength(s, font=f), y + 3], fill=0)
+    s, room = fact(now), W - 12 - 120
+    for size in range(18 if a else 25, 14, -1):
+        lines = wrap(s, F(size, "SemiBold"), room)
+        if len(lines) <= 2:
+            break
+    top, h = (442, 36) if a else (420, 60)
+    step = size + (1 if a else 4)
+    y0 = top + (h - step * len(lines)) / 2 + size * .84
+    for i, line in enumerate(lines[:2]):
+        T(120, round(y0 + i * step), line, F(size, "SemiBold"))
 
 
 KRATCE = {"PCE": "Pardubice", "MBL": "Ml. Boleslav", "SPA": "Sparta", "CEB": "Budějovice", "PLZ": "Plzeň",
@@ -1113,7 +1122,6 @@ def main():
     mcal, _ = data.cached("motogp_vikendy", data.motogp_calendar, 6 * 60)
     mst, _ = data.cached("motogp_top5", data.motogp_standings, 15)
     ko, _ = data.cached("kometa", data.kometa, 4)
-    ns, _ = data.cached("zpravy2", data.news, 4)
     f1r, _ = data.cached("f1_vysledek", data.f1_result, 10)
     mgr, _ = data.cached("motogp_vysledek", data.motogp_result, 10)
     al, al_age = data.cached("vystrahy", data.alerts, 10)
@@ -1139,7 +1147,7 @@ def main():
         hockey = (p_ms_hokej, (cz, now))
     day24 = None if dms else daytona_when(now)
     race, race_age = data.cached("daytona", data.daytona_race, 1) if day24 == "zavod" else (None, 0)
-    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_news, (ns, now, al)),
+    for fn, a in ((p_date, (now, data.indoor())), (p_weather, (wx, now, data.cached("pocasi_dny", data.forecast_days, 30)[0])), (p_fact, (now, al)),
                   *(((p_darts, (ms, dday, dms, now)), (p_kometa_wide, (ko, tab, now))) if dms else      # MS v šipkách: půl na půl
                     ((p_daytona_race, (race, now, race_age)) if race else (p_daytona_info, (now, day24 == "zavod")), hockey) if day24 else
                     ((p_f1_half, (cal, off, st, now, f1r)), (p_moto_half, (mcal, mst, now, mgr))) if halves(now) and not day24 else
