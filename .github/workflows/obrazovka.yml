@@ -31,6 +31,12 @@ jobs:
         run: python obrazovka.py
       - name: Uložit obrázek do větve obraz
         run: bash nahraj.sh
+      - name: Zapsat teplotu do zašifrovaného deníku
+        continue-on-error: true
+        env:
+          EXPORT_KEY: ${{ secrets.EXPORT_KEY }}
+          TEPLOTA_HESLO: ${{ secrets.TEPLOTA_HESLO }}
+        run: python teplota.py
       - name: Udržet plán zapnutý   # GitHub ho jinak po 60 dnech bez aktivity vypne
         continue-on-error: true
         env:

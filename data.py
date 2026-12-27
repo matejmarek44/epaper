@@ -807,8 +807,8 @@ def news():
 
 
 # ---------- teplota doma (čidlo v displeji, přes export Živého obrazu) ----------
-def indoor():
-    """Klíč je jen v GitHub Secrets jako EXPORT_KEY. Bez něj se teplota prostě neukáže."""
+def epaper():
+    """Údaje o displeji ze Živého obrazu. Klíč je jen v GitHub Secrets jako EXPORT_KEY, bez něj vrátí None."""
     key = os.environ.get("EXPORT_KEY", "").strip()
     if not key:
         return None
@@ -817,11 +817,19 @@ def indoor():
         rows = j.get("epapers", j) if isinstance(j, dict) else j
         for r in rows.values() if isinstance(rows, dict) else rows:
             if isinstance(r, dict) and r.get("temperature") not in (None, ""):
-                return float(str(r["temperature"]).replace(",", "."))
+                return r
         print("[doma] export neobsahuje teplotu", file=sys.stderr)
     except Exception as e:                     # text chyby by obsahoval klíč, proto jen její druh
         print(f"[doma] {type(e).__name__}", file=sys.stderr)
     return None
+
+
+def indoor():
+    r = epaper()
+    try:
+        return float(str(r["temperature"]).replace(",", ".")) if r else None
+    except ValueError:
+        return None
 
 
 # ---------- Rolex 24 At Daytona ----------

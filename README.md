@@ -54,3 +54,8 @@ Ulož obrázky do složky `loga` (PNG, ideálně jednobarevná černá verze s p
 Na Windows přidej `pip install tzdata`. Obrázek bude v `out/obrazovka.png`.
 
 Zdroje: MET Norway (počasí, CC BY 4.0), Jolpica F1, sportstimes/f1, formula1.com, motogp.com, hc-kometa.cz, hokej.cz, onlajny.com, ČHMÚ (výstrahy), darts-championship.com, Al Kamel Systems (Daytona). Tvary okruhů: © přispěvatelé OpenStreetMap (ODbL) a bacinger/f1-circuits (MIT). Písmo Barlow (OFL).
+
+## Teplota doma s grafy
+- `teplota.py` zapisuje každé měření z čidla displeje do větve `teplota`. Repozitář je veřejný, proto je deník zašifrovaný heslem ze secretu `TEPLOTA_HESLO`. Bez hesla se nic nezapisuje.
+- Grafy jsou v `docs/index.html` (GitHub Pages, složka `/docs`). Data se rozšifrují až v prohlížeči po zadání hesla. S `#ukazka` na konci adresy se ukážou zkušební data.
+- Zapomenuté heslo nejde obnovit. Při změně hesla se starý deník nepřepíše, zápis se zastaví, dokud se větev `teplota` nesmaže.

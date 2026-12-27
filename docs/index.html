@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Teplota doma</title>
+<style>
+:root{color-scheme:light dark;--page:#f6f6f6;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--line:#257de0;--band:rgba(37,125,224,.2)}
+@media(prefers-color-scheme:dark){:root{--page:#101010;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--line:#338ced;--band:rgba(51,140,237,.28)}}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:24px 16px 48px}
+[hidden]{display:none!important}
+h1{font-size:18px;font-weight:600;margin:0}
+.top{display:flex;justify-content:space-between;align-items:end;gap:16px;flex-wrap:wrap;margin-bottom:20px}
+#ted{font-size:56px;font-weight:650;line-height:1.05;letter-spacing:-.02em}
+.tichy{color:var(--ink2);font-size:14px}
+.ovladani{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
+.skupina{display:flex;background:var(--card);border-radius:10px;padding:4px}
+button{font:inherit;color:var(--ink);background:none;border:0;border-radius:7px;padding:8px 14px;min-height:40px;cursor:pointer}
+button:hover:not(:disabled):not([aria-pressed=true]){background:var(--grid)}button:disabled{opacity:.35;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:var(--page);font-weight:600}
+button:focus-visible,input:focus-visible,svg:focus-visible{outline:2px solid var(--line);outline-offset:2px}
+.karta{background:var(--card);border-radius:14px;padding:18px}
+.karta h2{font-size:17px;margin:0 0 2px}
+#graf{position:relative;margin-top:10px}svg{display:block;width:100%;touch-action:pan-y}
+#tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--page);border-radius:8px;padding:7px 10px;font-size:14px;white-space:nowrap;top:0}
+.cisla{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+.cisla .karta{padding:14px 16px}.cisla b{display:block;font-size:26px;font-weight:650;line-height:1.2}
+details{margin-top:14px}summary{cursor:pointer;padding:8px 0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:7px 8px;border-bottom:1px solid var(--grid)}th:first-child,td:first-child{text-align:left}th{color:var(--ink2);font-weight:500;font-size:14px}
+.tab{max-height:380px;overflow:auto}
+form{max-width:380px;margin:14vh auto 0}form .karta{display:grid;gap:12px;padding:22px}
+input[type=password]{font:inherit;width:100%;padding:11px 12px;border-radius:9px;border:1px solid var(--axis);background:var(--page);color:var(--ink)}
+form button{background:var(--ink);color:var(--page);font-weight:600}form button:hover:not(:disabled){background:var(--ink);opacity:.88}
+label.radek{display:flex;gap:8px;align-items:center;font-size:15px}
+.dole{display:flex;gap:4px;flex-wrap:wrap;margin-top:18px;margin-left:-14px}.dole button{color:var(--ink2);font-size:15px}
+@media(max-width:520px){.cisla b{font-size:21px}.cisla .karta{padding:12px}.cisla{gap:8px}#obdobi button{padding:8px 11px}.karta{padding:14px}.skupina.sipky{margin-left:auto}}
+</style></head><body><main>
+<form id="zamek" hidden><div class="karta"><h1>Teplota doma</h1>
+<input type="password" id="heslo" autocomplete="current-password" aria-label="Heslo" placeholder="Heslo" required>
+<label class="radek"><input type="checkbox" id="pamatuj" checked> Pamatovat na tomhle zařízení</label>
+<button>Otevřít</button><div class="tichy" id="chyba" role="alert"></div></div></form>
+<div id="obsah" hidden>
+<div class="top"><div><h1>Teplota doma</h1><div id="ted"></div></div><div class="tichy" id="stav"></div></div>
+<div class="ovladani"><div class="skupina" id="obdobi" role="group" aria-label="Období"></div>
+<div class="skupina sipky"><button id="zpet" aria-label="Starší">‹</button><button id="dal" aria-label="Novější">›</button></div></div>
+<div class="karta"><h2 id="nadpis"></h2><div class="tichy" id="popis"></div><div id="graf"><svg id="svg" tabindex="0" role="img"></svg><div id="tip" hidden></div></div></div>
+<div class="cisla" id="cisla"></div>
+<details class="karta"><summary>Tabulka</summary><div class="tab"><table id="tabulka"></table></div></details>
+<div class="dole"><button id="csv">Stáhnout všechna měření (CSV)</button><button id="zamknout">Zamknout</button></div>
+</div></main>
+<script>
+const URL_DAT='https://raw.githubusercontent.com/matejmarek44/epaper/teplota/teplota.bin',KOL=600000,UKAZKA=location.hash==='#ukazka';
+const $=i=>document.getElementById(i),DEN=864e5,st=(v,n=1)=>v.toLocaleString('cs-CZ',{minimumFractionDigits:n,maximumFractionDigits:n}).replace('-','−')+'°';
+const uloz={get(){try{return localStorage.getItem('teplota-heslo')}catch{return null}},set(v){try{v===null?localStorage.removeItem('teplota-heslo'):localStorage.setItem('teplota-heslo',v)}catch{}}};
+let D=[],rezim='hodiny',posun=0,heslo=null,body=[],vybrany=-1;
+const REZIMY={hodiny:'Hodiny',dny:'Dny',tydny:'Týdny',mesice:'Měsíce'};
+const f=(o)=>new Intl.DateTimeFormat('cs-CZ',o),fCas=f({hour:'numeric',minute:'2-digit'}),fDen=f({weekday:'long',day:'numeric',month:'long',year:'numeric'}),fKr=f({day:'numeric',month:'numeric'}),fMes=f({month:'long',year:'numeric'}),fMk=f({month:'numeric',year:'2-digit'});
+const pulnoc=(d,n=0)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n),pondeli=d=>pulnoc(d,-((d.getDay()+6)%7));
+async function rozsifruj(buf,h){const b=new Uint8Array(buf),z=await crypto.subtle.importKey('raw',new TextEncoder().encode(h),'PBKDF2',false,['deriveKey']);
+ const k=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:b.slice(0,16),iterations:KOL},z,{name:'AES-GCM',length:256},false,['decrypt']);
+ const v=new DataView(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28)},k,b.slice(28))),o=[];for(let i=0;i+6<=v.byteLength;i+=6)o.push([v.getUint32(i,true)*6e4,v.getInt16(i+4,true)/100]);return o}
+function ukazka(){const o=[],n=Date.now();let s=0;for(let t=n-420*DEN;t<=n;t+=3e5){const d=new Date(t),h=d.getHours()+d.getMinutes()/60;s=s*.997+(Math.random()-.5)*.09;o.push([t,22.4+1.6*Math.cos((d.getMonth()+d.getDate()/30-6.7)/12*2*Math.PI)+1.1*Math.sin((h-10)/24*2*Math.PI)+s])}return o}
+async function nacti(){if(UKAZKA)return ukazka();const r=await fetch(URL_DAT+'?'+Math.floor(Date.now()/6e4),{cache:'no-store'});if(r.status===404)throw Error('zadna');if(!r.ok)throw Error('sit');return r.arrayBuffer()}
+async function otevri(h){const b=await nacti();D=UKAZKA?b:await rozsifruj(b,h).catch(()=>{throw Error('heslo')});heslo=h;$('zamek').hidden=true;$('obsah').hidden=false;kresli()}
+const HLASKY={heslo:'Heslo nesedí.',zadna:'Zatím není uložené žádné měření.',sit:'Data se nepodařilo stáhnout. Zkus to za chvíli.'};
+$('zamek').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;$('chyba').textContent='Otevírám…';const h=$('heslo').value.trim();
+ try{await otevri(h);uloz.set($('pamatuj').checked?h:null);$('chyba').textContent='';$('heslo').value=''}catch(x){$('chyba').textContent=HLASKY[x.message]||HLASKY.sit}b.disabled=false};
+function okno(){const n=new Date();if(rezim==='hodiny'){const a=pulnoc(n,-posun);return[a,pulnoc(a,1)]}
+ if(rezim==='dny'){const a=new Date(n.getFullYear(),n.getMonth()-posun,1);return[a,new Date(a.getFullYear(),a.getMonth()+1,1)]}
+ if(rezim==='tydny'){const b=pulnoc(pondeli(n),7-posun*91);return[pulnoc(b,-91),b]}
+ const y=n.getFullYear()-posun;return[new Date(y,0,1),new Date(y+1,0,1)]}
+function useky(a,b){const o=[];let t=a;while(t<b){const n=rezim==='hodiny'?new Date(t.getTime()+36e5):rezim==='dny'?pulnoc(t,1):rezim==='tydny'?pulnoc(t,7):new Date(t.getFullYear(),t.getMonth()+1,1);o.push({a:t,b:n,n:0,s:0,min:1e9,max:-1e9});t=n}return o}
+function el(n,a,t){const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);if(t!==undefined)e.textContent=t;$('svg').append(e);return e}
+const jmeno=u=>rezim==='hodiny'?fCas.format(u.a)+' až '+fCas.format(u.b):rezim==='dny'?f({weekday:'short',day:'numeric',month:'numeric'}).format(u.a):rezim==='tydny'?fKr.format(u.a)+' až '+fKr.format(pulnoc(u.b,-1)):fMes.format(u.a);
+function kresli(){const[a,b]=okno(),U=useky(a,b),R=D.filter(x=>x[0]>=a&&x[0]<b);let i=0;
+ for(const[t,v]of R){while(i<U.length-1&&t>=U[i].b)i++;const u=U[i];u.n++;u.s+=v;u.min=Math.min(u.min,v);u.max=Math.max(u.max,v)}
+ body=U.filter(u=>u.n);body.forEach(u=>u.avg=u.s/u.n);
+ $('obdobi').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.r===rezim));$('dal').disabled=!posun;$('zpet').disabled=!D.length||D[0][0]>=a;
+ const l=D.at(-1);$('ted').textContent=l?st(l[1]):'–';$('stav').textContent=(UKAZKA?'Zkušební data. ':'')+(l?'Naposledy '+f({day:'numeric',month:'numeric',hour:'numeric',minute:'2-digit'}).format(l[0])+', celkem '+D.length.toLocaleString('cs-CZ')+' měření':'Zatím bez měření');
+ $('nadpis').textContent=rezim==='hodiny'?(posun===0?'Dnes, ':posun===1?'Včera, ':'')+fDen.format(a):rezim==='dny'?fMes.format(a).replace(/^./,c=>c.toUpperCase()):rezim==='tydny'?'Týdny od '+fKr.format(a)+' do '+fKr.format(pulnoc(b,-1)):'Rok '+a.getFullYear();
+ $('popis').textContent='Čára je průměr za '+{hodiny:'hodinu',dny:'den',tydny:'týden',mesice:'měsíc'}[rezim]+', světlý sloupec ukazuje nejnižší a nejvyšší teplotu.';
+ graf(a,b,U);
+ const mi=R.reduce((m,x)=>!m||x[1]<m[1]?x:m,null),ma=R.reduce((m,x)=>!m||x[1]>m[1]?x:m,null),kdy=x=>rezim==='hodiny'?'v '+fCas.format(x[0]):f({day:'numeric',month:'numeric',hour:'numeric',minute:'2-digit'}).format(x[0]);
+ $('cisla').replaceChildren(...[['Nejnižší',mi&&st(mi[1]),mi&&kdy(mi)],['Průměr',R.length&&st(R.reduce((s,x)=>s+x[1],0)/R.length),R.length.toLocaleString('cs-CZ')+' měření'],['Nejvyšší',ma&&st(ma[1]),ma&&kdy(ma)]].map(([n,v,k])=>{const d=document.createElement('div');d.className='karta';const p=(t,x)=>{const e=document.createElement(t);e.textContent=x;if(t==='span')e.className='tichy';d.append(e)};p('span',n);p('b',v||'–');p('span',v?k:'');return d}));
+ const T=$('tabulka');T.replaceChildren();const rad=(c,v)=>{const r=T.insertRow();v.forEach(x=>{const e=document.createElement(c);e.textContent=x;r.append(e)})};rad('th',['Kdy','Nejnižší','Průměr','Nejvyšší']);[...body].reverse().forEach(u=>rad('td',[jmeno(u),st(u.min),st(u.avg),st(u.max)]))}
+let geo;
+function graf(a,b,U){const S=$('svg');S.replaceChildren();$('tip').hidden=true;vybrany=-1;const W=Math.max(280,$('graf').clientWidth),H=W<520?250:320,L=38,P=8,N=12,Z=26;S.setAttribute('viewBox',`0 0 ${W} ${H}`);S.setAttribute('height',H);S.setAttribute('aria-label',$('nadpis').textContent+', '+$('popis').textContent);
+ if(!body.length){el('text',{x:W/2,y:H/2,'text-anchor':'middle',fill:'var(--ink2)','font-size':16},'V tomhle období není žádné měření.');geo=null;return}
+ let lo=Math.min(...body.map(u=>u.min)),hi=Math.max(...body.map(u=>u.max));const k=[.5,1,2,5,10].find(k=>(hi-lo)/k<=5)||20;lo=Math.floor(lo/k)*k;hi=Math.ceil(hi/k)*k;if(lo===hi)hi+=k;
+ const n=U.length,w=(W-L-P)/n,x=i=>L+w*(i+.5),y=v=>N+(hi-v)/(hi-lo)*(H-N-Z);
+ for(let v=lo;v<=hi+1e-9;v+=k){el('line',{x1:L,x2:W-P,y1:y(v),y2:y(v),stroke:v===lo?'var(--axis)':'var(--grid)'});el('text',{x:L-6,y:y(v)+4,'text-anchor':'end',fill:'var(--ink2)','font-size':13},st(v,k<1?1:0))}
+ const kr={hodiny:W<520?6:3,dny:W<520?7:3,tydny:W<520?4:2,mesice:W<520?2:1}[rezim];
+ U.forEach((u,i)=>{if(i%kr===0)el('text',{x:rezim==='hodiny'?x(i)-w/2:x(i),y:H-7,'text-anchor':rezim==='hodiny'&&!i?'start':'middle',fill:'var(--ink2)','font-size':13},rezim==='hodiny'?u.a.getHours()+':00':rezim==='dny'?u.a.getDate()+'.':rezim==='tydny'?fKr.format(u.a):f({month:'short'}).format(u.a))});
+ const bw=Math.min(24,Math.max(3,w-3));let c='',pred=-2;U.forEach((u,i)=>{if(!u.n)return;el('rect',{x:x(i)-bw/2,y:y(u.max),width:bw,height:Math.max(2,y(u.min)-y(u.max)),rx:Math.min(4,bw/2),fill:'var(--band)'});c+=(pred===i-1?'L':'M')+x(i)+' '+y(u.avg);pred=i});
+ el('path',{d:c,fill:'none',stroke:'var(--line)','stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'});
+ U.forEach((u,i)=>{if(u.n&&!(U[i-1]?.n)&&!(U[i+1]?.n))el('circle',{cx:x(i),cy:y(u.avg),r:4,fill:'var(--line)'})});
+ const cara=el('line',{y1:N,y2:H-Z,stroke:'var(--ink2)',visibility:'hidden'}),bod=el('circle',{r:5,fill:'var(--line)',stroke:'var(--card)','stroke-width':2,visibility:'hidden'});geo={x,y,U,W,cara,bod}}
+function ukaz(i){if(!geo)return;const s=geo.U.map((u,j)=>u.n?j:-1).filter(j=>j>=0);const j=s.reduce((m,q)=>Math.abs(q-i)<Math.abs(m-i)?q:m,s[0]),u=geo.U[j];vybrany=j;const X=geo.x(j);geo.cara.setAttribute('x1',X);geo.cara.setAttribute('x2',X);geo.bod.setAttribute('cx',X);geo.bod.setAttribute('cy',geo.y(u.avg));[geo.cara,geo.bod].forEach(e=>e.setAttribute('visibility','visible'));
+ const t=$('tip');t.replaceChildren();const q=document.createElement('b');q.textContent=st(u.avg);t.append(jmeno(u),document.createElement('br'),q,' ('+st(u.min)+' až '+st(u.max)+')');t.hidden=false;t.style.left=Math.min(Math.max(0,X-t.offsetWidth/2),geo.W-t.offsetWidth)+'px'}
+function skryj(){$('tip').hidden=true;if(geo)[geo.cara,geo.bod].forEach(e=>e.setAttribute('visibility','hidden'))}
+$('svg').onpointermove=$('svg').onpointerdown=e=>{if(!geo)return;const r=$('svg').getBoundingClientRect();ukaz(Math.round((e.clientX-r.left-geo.x(0))/(geo.x(1)-geo.x(0))))};$('svg').onpointerleave=e=>{if(e.pointerType==='mouse')skryj()};$('svg').onblur=skryj;
+$('svg').onkeydown=e=>{const k={ArrowLeft:-1,ArrowRight:1}[e.key];if(!k||!geo)return;e.preventDefault();let j=vybrany<0?geo.U.findLastIndex(u=>u.n):vybrany+k;while(geo.U[j]&&!geo.U[j].n)j+=k;if(geo.U[j])ukaz(j)};
+for(const r in REZIMY){const b=document.createElement('button');b.textContent=REZIMY[r];b.dataset.r=r;b.onclick=()=>{rezim=r;posun=0;kresli()};$('obdobi').append(b)}
+$('zpet').onclick=()=>{posun++;kresli()};$('dal').onclick=()=>{posun=Math.max(0,posun-1);kresli()};
+$('csv').onclick=()=>{const t='\ufeffčas;teplota\r\n'+D.map(([t,v])=>{const d=new Date(t),p=n=>String(n).padStart(2,'0');return`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())};${v.toFixed(2).replace('.',',')}`}).join('\r\n'),l=document.createElement('a');l.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));l.download='teplota-doma.csv';l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5e3)};
+$('zamknout').onclick=()=>{uloz.set(null);D=[];heslo=null;$('obsah').hidden=true;$('zamek').hidden=false;$('heslo').focus()};
+let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>{if(!$('obsah').hidden)kresli()},120)});
+setInterval(()=>{if(heslo&&!document.hidden&&!UKAZKA)nacti().then(b=>rozsifruj(b,heslo)).then(d=>{D=d;kresli()}).catch(()=>{})},3e5);
+if(UKAZKA)otevri('');else{const h=uloz.get();h?otevri(h).catch(x=>{$('zamek').hidden=false;$('chyba').textContent=HLASKY[x.message]||HLASKY.sit}):$('zamek').hidden=false}
+</script></body></html>
